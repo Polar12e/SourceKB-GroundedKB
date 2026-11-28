@@ -8,6 +8,7 @@ without a corpus the API returns an empty result set rather than fake hits.
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -79,6 +80,14 @@ def create_app(index=None) -> FastAPI:
     active = index if index is not None else _default_index()
     application = FastAPI(title="GroundedKB Retrieval", version="0.1.0")
     application.state.index = active
+
+    @application.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex}"
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
 
     @application.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:

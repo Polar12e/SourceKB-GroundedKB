@@ -37,6 +37,7 @@ def test_search_returns_hits_with_locator() -> None:
     response = local.post("/search", json={"query": "营业收入", "top_k": 3})
 
     assert response.status_code == 200
+    assert response.headers["X-Request-ID"].startswith("req_")
     hits = response.json()["hits"]
     assert hits
     assert hits[0]["document_id"] == "midea-2024"

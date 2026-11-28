@@ -24,11 +24,15 @@ func TestHandlerReturnsExtractiveAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"收入是多少？"}`))
+	request.Header.Set("X-Request-ID", "req-test-agent")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get("X-Request-ID") != "req-test-agent" {
+		t.Fatalf("request id header = %q", response.Header().Get("X-Request-ID"))
 	}
 	var body answer
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {

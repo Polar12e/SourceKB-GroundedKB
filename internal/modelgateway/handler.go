@@ -68,6 +68,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
 		return
 	}
+	requestID := r.Header.Get("X-Request-ID")
+	if requestID == "" {
+		requestID = fmt.Sprintf("req_%d", time.Now().UnixNano())
+	}
+	w.Header().Set("X-Request-ID", requestID)
 	if !h.config.Enabled {
 		writeError(w, http.StatusServiceUnavailable, "llm_disabled", "LLM integration is disabled")
 		return
@@ -105,6 +110,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+h.config.APIKey)
+	request.Header.Set("X-Request-ID", requestID)
 
 	response, err := h.client.Do(request)
 	if err != nil {

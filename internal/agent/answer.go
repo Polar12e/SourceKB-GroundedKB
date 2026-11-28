@@ -116,6 +116,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
+	requestID := r.Header.Get("X-Request-ID")
+	if requestID == "" {
+		requestID = fmt.Sprintf("trace_%d", time.Now().UnixNano())
+	}
+	w.Header().Set("X-Request-ID", requestID)
 	request.Question = strings.TrimSpace(request.Question)
 	if request.Question == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "question must not be empty")
@@ -154,6 +159,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("X-Request-ID", requestID)
 
 	httpResponse, err := h.client.Do(httpRequest)
 	if err != nil {
@@ -173,7 +179,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	traceID := fmt.Sprintf("trace_%d", time.Now().UnixNano())
+	traceID := requestID
 	if len(results.Hits) == 0 {
 		if h.llmEnabled {
 			slog.Info("llm skipped", "reason", "no retrieved hits", "trace_id", traceID)
@@ -227,7 +233,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	warning := extractiveWarning
 	if h.llmEnabled {
-		if generated, err := h.answerWithLLM(r.Context(), request.Question, verified); err == nil {
+		if generated, err := h.answerWithLLM(r.Context(), requestID, request.Question, verified); err == nil {
 			generated.TraceID = traceID
 			writeJSON(w, http.StatusOK, generated)
 			return

@@ -112,7 +112,7 @@ func numberSupported(answerNumber, citedText string) bool {
 	return false
 }
 
-func (h *Handler) answerWithLLM(ctx context.Context, question string, hits []searchHit) (answer, error) {
+func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string, hits []searchHit) (answer, error) {
 	if h.modelURL == "" {
 		return answer{}, errors.New("model gateway URL is empty")
 	}
@@ -148,6 +148,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, question string, hits []sea
 		return answer{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Request-ID", requestID)
 	response, err := h.modelClient.Do(request)
 	if err != nil {
 		return answer{}, err

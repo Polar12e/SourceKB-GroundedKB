@@ -623,6 +623,37 @@
 - 当前 `.env` 为 `LLM_ENABLED=true`（用户手动设置）。
 - 系统测试改用独立端口 `18080-18084`，避免与正在运行的手动栈冲突。
 
+### 2026-11-28 22:55 · 初步工程完善
+
+**请求 ID 贯通**
+
+- Gateway 的 `/search`、`/ask` 代理注入 `X-Request-ID`，响应回传；
+- Agent 使用传入 ID 作为 `trace_id`，并透传至 retrieval/model-gateway；
+- retrieval FastAPI middleware 生成/回传；
+- model-gateway 透传并回传；
+- 新增 proxy/agent/model-gateway/retrieval 回归测试。
+
+**边界清理**
+
+- Compose 移除未使用的 Postgres/Redis 服务与 ingest 依赖；
+- model-gateway 不再发布 `8084` 到宿主机，改为 Compose 内部 `expose`；
+- ingest 仍为健康检查骨架，数据库/队列在实现 ingest 时再接入。
+
+**文档同步**
+
+- `HANDOVER.md` 状态从“Agent/ingest 待实现”改为 M1.5 证据型 RAG 原型；
+- `docs/architecture.md` 状态同步；
+- `deploy/README.md` 更新端口与 Compose 边界。
+
+**验证**
+
+- Go tests / Python 88 tests；
+- Compose config；
+- 14/14 系统测试（独立端口 18080-18084）。
+
+---
+
+## 2. 工作区清单（已读）
 ---
 
 ## 2. 工作区清单（已读）
@@ -719,6 +750,7 @@
 | T1.19 | LLM 接入准备：DeepSeek model-gateway + 抽取式警告 | `DONE` | `/v1/chat/completions`；默认关闭；14/14 system tests |
 | T1.20 | DeepSeek live probe + Agent LLM 路径 | `DONE` | key 探测 200；LLM `/ask` ok；citation/number verifier；默认关闭 |
 | T1.21 | Verifier 数值单位换算 | `DONE` | 1,301.15 亿元 ↔ 130,115 百万元；真实 H1 问答通过 |
+| T1.22 | 初步工程完善：request ID / Compose 边界 / 文档同步 | `DONE` | 内部 model-gateway；无 pg/redis；14/14 system tests |
 
 ### M2：Agent + 引用
 
@@ -761,7 +793,7 @@
 | 里程碑 | 验收标准 | 状态 | 主要依赖 |
 |---|---|---|---|
 | M0 契约与骨架 | `docker compose up` 可启动；`/healthz` 可用 | 进行中 | T0.5、T0.8；D3 沙箱 |
-| M1 检索切片 | 10 文档/10 题；Hit@4、Recall@4 baseline；页面/行号可回链 | 进行中 | 10 文档、Midea 10 题、跨文档 40 题、chunk 级指标、本地端到端、Xiaomi OCR、系统测试、LLM 路径已跑通；标注复核/DB ingest/规则 rerank/LLM 质量评测未完成 |
+| M1 检索切片 | 10 文档/10 题；Hit@4、Recall@4 baseline；页面/行号可回链 | 进行中 | 10 文档、Midea 10 题、跨文档 40 题、chunk 级指标、本地端到端、Xiaomi OCR、系统测试、LLM 路径、request ID 已跑通；标注复核/DB ingest/规则 rerank/LLM 质量评测未完成 |
 | M2 Agent + 引用 | 10–20 题端到端；引用可核对；无证据拒答 | 未开始 | M1；T2.1–T2.6 |
 | M3 100 文档/100 题 | 100 题 Gold Evidence；四种方案对比报告 | 未开始 | M2；T3.1–T3.4 |
 | M4 平台化 | 异步 ingest、索引重建、观测、基础 Web | 未开始 | M3 |

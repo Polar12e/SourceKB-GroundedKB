@@ -1,37 +1,6 @@
 name: groundedkb
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-groundedkb}
-      POSTGRES_USER: ${POSTGRES_USER:-groundedkb}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-groundedkb}
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-groundedkb} -d $${POSTGRES_DB:-groundedkb}"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
-
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
-    volumes:
-      - redisdata:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
-
   retrieval:
     build:
       context: ..
@@ -91,11 +60,6 @@ services:
       INGEST_PORT: "8082"
     ports:
       - "8082:8082"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/healthz"]
       interval: 10s
@@ -143,15 +107,11 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       LLM_API_KEY_ENV: ${LLM_API_KEY_ENV:-DEEPSEEK_API_KEY}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-    ports:
-      - "8084:8084"
+    expose:
+      - "8084"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8084/healthz"]
       interval: 10s
       timeout: 5s
       retries: 12
     restart: unless-stopped
-
-volumes:
-  pgdata:
-  redisdata:

@@ -2,10 +2,26 @@
 package proxy
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"time"
 )
+
+// WithRequestID injects a request id if the caller did not provide one and
+// mirrors it onto the response. It is used at the gateway edge.
+func WithRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestID := r.Header.Get("X-Request-ID")
+		if requestID == "" {
+			requestID = fmt.Sprintf("req_%d", time.Now().UnixNano())
+		}
+		r.Header.Set("X-Request-ID", requestID)
+		w.Header().Set("X-Request-ID", requestID)
+		next.ServeHTTP(w, r)
+	})
+}
 
 // New returns a reverse proxy for target. The target path is preserved from the
 // incoming request, so /search -> {target}/search.

@@ -29,8 +29,8 @@ func main() {
 		if err != nil {
 			return err
 		}
-		mux.Handle("/search", retrievalProxy)
-		mux.Handle("/ask", agentProxy)
+		mux.Handle("/search", proxy.WithRequestID(retrievalProxy))
+		mux.Handle("/ask", proxy.WithRequestID(agentProxy))
 		return nil
 	}); err != nil {
 		slog.Error("service failed", "service", "gateway", "error", err)

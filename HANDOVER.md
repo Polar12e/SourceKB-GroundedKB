@@ -1,9 +1,9 @@
 # GroundedKB 新项目交接文档
 
-> 项目名：高保真知识库（GroundedKB）  
-> 定位：可溯源的 Agentic RAG 知识库平台  
-> 技术栈：Go + Python  
-> 状态：**Go/Python 骨架、BM25 检索、10 文档本地语料与契约 v0 草案已落地；Agent/ingest 待实现**  
+> 项目名：高保真知识库（GroundedKB）
+> 定位：可溯源的 Agentic RAG 知识库平台
+> 技术栈：Go + Python
+> 状态：**M1.5 证据型 RAG 原型；四通路/证据级评测、Agent + LLM 路径、系统测试与 Xiaomi OCR 已落地；ingest/索引生命周期待补**
 > 创建日期：2026-11-18
 
 ---
@@ -230,7 +230,7 @@ Go/Python 骨架、四通路检索、10 文档语料（含 Xiaomi OCR）、Midea
 
 - 写 OpenAPI/JSON Schema；
 - 创建 Go service skeleton / Python worker skeleton；
-- Docker Compose：Postgres + Redis + 一个 Python retrieval service；
+- Docker Compose：retrieval/gateway/agent/model-gateway；Postgres/Redis 暂缓；
 - README 可运行。
 
 验收：`docker compose up` 能启动；`/healthz` 可用。

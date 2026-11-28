@@ -1,6 +1,6 @@
 # GroundedKB 架构设计
 
-> 状态：设计稿；Go/Python 骨架、BM25 检索与契约 v0 草案已落地，Agent/ingest 待实现。  
+> 状态：设计稿 + 当前实现快照；四通路/证据级评测、Agent + LLM 路径、系统测试已落地；ingest/索引生命周期待补。
 > 目标：可溯源的 Agentic RAG 知识库平台；Go 负责服务边界，Python 负责检索/模型/评测。
 
 ---

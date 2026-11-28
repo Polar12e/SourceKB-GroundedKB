@@ -27,8 +27,12 @@ func TestMissingKeyReturns503(t *testing.T) {
 	handler := NewHandler(Config{Enabled: true, BaseURL: "https://example.com", Model: "deepseek-chat", APIKeyEnv: "MISSING_KEY"})
 	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`))
 	response := httptest.NewRecorder()
+	request.Header.Set("X-Request-ID", "req-test-model")
 	handler.ServeHTTP(response, request)
 
+	if response.Header().Get("X-Request-ID") != "req-test-model" {
+		t.Fatalf("request id header = %q", response.Header().Get("X-Request-ID"))
+	}
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "llm_unconfigured") {
 		t.Fatalf("status/body = %d %s", response.Code, response.Body.String())
 	}
