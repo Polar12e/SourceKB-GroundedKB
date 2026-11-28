@@ -182,6 +182,8 @@ make run-local
 | agent | 8083 | `/ask`；LLM 关闭时抽取式，开启后经 verifier 生成或拒答 |
 | model-gateway | 8084 | DeepSeek `/v1/chat/completions`（默认关闭） |
 
+只想先看懂运行链路：打开 [docs/diagrams/](docs/diagrams/)，按 **01 启动 → 02 运行时序 → 04 三态决策** 看一遍；本机可双击 `index.html` 浏览图片版。
+
 另开终端验证：
 
 ```bash
@@ -311,6 +313,7 @@ Midea baseline：**Hit@4=1.000 / Recall@4=0.975 / MRR=1.000**。跨文档结论�
 | [HANDOVER.md](HANDOVER.md) | 交接状态、决策、风险、里程碑 |
 | [docs/task-log.md](docs/task-log.md) | 任务 backlog、会话记录、偏差与决策 |
 | [docs/architecture.md](docs/architecture.md) | 服务边界、契约、数据流 |
+| [docs/flowcharts.md](docs/flowcharts.md) | 九张流程图：启动、运行时序、系统全景、`/ask` 三态、语料、检索、评测、交付、简历一页图；图片在 [docs/diagrams/](docs/diagrams/) |
 | [docs/rag-notes.md](docs/rag-notes.md) | 旧项目 RAG 实验笔记与检索取舍 |
 | [config/README.md](config/README.md) | 四通路检索参数与切换方式 |
 | [contracts/README.md](contracts/README.md) | 契约 v0、字段约定、校验方式 |
