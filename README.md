@@ -144,7 +144,7 @@ grounded-kb/
 - [x] 契约 v0 草案：13 个 JSON Schema + OpenAPI（待评审冻结）
 - [x] Compose + Dockerfile（`config` 校验通过；未在会话内运行）
 - [x] CI 骨架
-- [x] 88 个 Python 测试 + 33 个 Go 测试（service / proxy / agent / model-gateway）
+- [x] 89 个 Python 测试 + Go 测试（service / proxy / agent / model-gateway）
 - [x] 14 条黑盒系统测试：retrieval/agent/gateway/model-gateway + 错误契约
 - [x] LLM 路径：DeepSeek `deepseek-chat` + Agent 调用/校验/fallback（默认关闭，抽取式警告）
 - [x] DeepSeek live probe：HTTP 200，真实 `/ask` 返回 ok + citation

@@ -29,17 +29,19 @@ func TestProxyForwardsPath(t *testing.T) {
 
 func TestWithRequestIDInjectsAndMirrorsHeader(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Request-ID") == "" {
+		requestID := r.Header.Get("X-Request-ID")
+		if requestID == "" {
 			t.Fatal("missing upstream request id")
 		}
+		w.Header().Set("X-Request-ID", requestID)
 		w.WriteHeader(http.StatusOK)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/ask", nil)
 	response := httptest.NewRecorder()
 	WithRequestID(next).ServeHTTP(response, request)
 
-	requestID := response.Header().Get("X-Request-ID")
-	if requestID == "" || response.Header().Get("X-Request-ID") != requestID {
-		t.Fatalf("request id header = %q", requestID)
+	values := response.Header().Values("X-Request-ID")
+	if len(values) != 1 || values[0] == "" {
+		t.Fatalf("request id headers = %v", values)
 	}
 }

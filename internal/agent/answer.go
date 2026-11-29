@@ -11,12 +11,13 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type askRequest struct {
 	Question string            `json:"question"`
 	Filters  map[string]string `json:"filters,omitempty"`
-	TopK     int               `json:"top_k,omitempty"`
+	TopK     *int              `json:"top_k,omitempty"`
 }
 
 type locator struct {
@@ -112,6 +113,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var request askRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
@@ -126,10 +128,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "question must not be empty")
 		return
 	}
-	if request.TopK == 0 {
-		request.TopK = 4
+	if utf8.RuneCountInString(request.Question) > 2000 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "question must be at most 2000 characters")
+		return
 	}
-	if request.TopK < 1 || request.TopK > 50 {
+	topK := 5
+	if request.TopK != nil {
+		topK = *request.TopK
+	}
+	if topK < 1 || topK > 50 {
 		writeError(w, http.StatusBadRequest, "invalid_request", "top_k must be 1-50")
 		return
 	}
@@ -141,7 +148,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	payload, err := json.Marshal(map[string]any{
 		"query":   request.Question,
 		"filters": filters,
-		"top_k":   request.TopK,
+		"top_k":   topK,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "encode retrieval request")
@@ -169,7 +176,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer httpResponse.Body.Close()
 	if httpResponse.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(httpResponse.Body, 512))
-		writeError(w, http.StatusBadGateway, "retrieval_error", strings.TrimSpace(string(body)))
+		if httpResponse.StatusCode >= 400 && httpResponse.StatusCode < 500 {
+			writeError(w, http.StatusBadRequest, "retrieval_rejected", strings.TrimSpace(string(body)))
+		} else {
+			writeError(w, http.StatusBadGateway, "retrieval_error", strings.TrimSpace(string(body)))
+		}
 		return
 	}
 
@@ -253,7 +264,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func verifyHit(hit searchHit) bool {
 	quote := strings.TrimSpace(hit.AnchorText)
-	if quote == "" || hit.Score <= 0 || len(hit.MatchedTerms) == 0 {
+	if quote == "" || hit.Score <= 0 || len(hit.Channels) == 0 {
 		return false
 	}
 	if hit.Locator.Page < 1 || hit.Anchor.LineStart < 1 || hit.Anchor.LineEnd < hit.Anchor.LineStart {

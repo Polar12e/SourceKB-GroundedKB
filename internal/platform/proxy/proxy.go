@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// WithRequestID injects a request id if the caller did not provide one and
-// mirrors it onto the response. It is used at the gateway edge.
+// WithRequestID injects a request id if the caller did not provide one.
+// The downstream service owns the response header; setting it here as well
+// makes ReverseProxy append a duplicate when it copies upstream headers.
 func WithRequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := r.Header.Get("X-Request-ID")
@@ -18,7 +19,6 @@ func WithRequestID(next http.Handler) http.Handler {
 			requestID = fmt.Sprintf("req_%d", time.Now().UnixNano())
 		}
 		r.Header.Set("X-Request-ID", requestID)
-		w.Header().Set("X-Request-ID", requestID)
 		next.ServeHTTP(w, r)
 	})
 }

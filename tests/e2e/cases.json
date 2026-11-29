@@ -133,7 +133,9 @@
       "top_k": 2
     },
     "expect": {
-      "status": 422
+      "status": 400,
+      "error_shape": true,
+      "error_code": "invalid_request"
     }
   },
   {

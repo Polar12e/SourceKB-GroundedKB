@@ -8,14 +8,16 @@ import (
 	"time"
 )
 
-// New returns a server with conservative timeouts suitable for the API services.
+// New returns a server with conservative timeouts suitable for API services.
+// WriteTimeout must cover the longest downstream LLM call (model gateway
+// default: 60s), not just the local handler time.
 func New(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      90 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 }

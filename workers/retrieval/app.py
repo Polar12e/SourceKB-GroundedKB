@@ -12,8 +12,9 @@ import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .config import load_config
 from .corpus import load_pages_jsonl
@@ -34,6 +35,8 @@ class Locator(BaseModel):
 
 
 class SearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(min_length=1, max_length=2000)
     filters: dict[str, str] = Field(default_factory=dict)
     top_k: int = Field(default=5, ge=1, le=50)
@@ -97,6 +100,22 @@ def create_app(index=None) -> FastAPI:
                 "error": {
                     "code": "invalid_request",
                     "message": str(exc.detail),
+                }
+            },
+        )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        messages = []
+        for item in exc.errors():
+            location = ".".join(str(part) for part in item.get("loc", ()))
+            messages.append(f"{location}: {item.get('msg', 'invalid')}")
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": {
+                    "code": "invalid_request",
+                    "message": "; ".join(messages) or "invalid request",
                 }
             },
         )

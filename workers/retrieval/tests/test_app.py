@@ -86,10 +86,19 @@ def test_search_rejects_unknown_filter() -> None:
 def test_search_rejects_empty_query() -> None:
     response = client.post("/search", json={"query": ""})
 
-    assert response.status_code == 422
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
 
 
 def test_search_rejects_top_k_out_of_range() -> None:
     response = client.post("/search", json={"query": "x", "top_k": 0})
 
-    assert response.status_code == 422
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_search_rejects_unknown_body_field() -> None:
+    response = client.post("/search", json={"query": "x", "extra": "not-allowed"})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"

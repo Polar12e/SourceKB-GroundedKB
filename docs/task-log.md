@@ -651,9 +651,31 @@
 - Compose config；
 - 14/14 系统测试（独立端口 18080-18084）。
 
----
+### 2026-11-29 11:39 · P0/P1 缺陷修复
 
-## 2. 工作区清单（已读）
+**部署**
+
+- `workers/retrieval/Dockerfile` 复制 `config/`；
+- `workers/retrieval/requirements.txt` 增加 `PyYAML`；
+- `httpserver.WriteTimeout` 15s → 90s，覆盖 60s LLM 调用。
+
+**协议 / 链路**
+
+- `WithRequestID` 不再预写响应头，避免 ReverseProxy 叠加两个 `X-Request-ID`；
+- Agent 校验 `question` ≤2000 字、拒绝未知字段、`top_k=0` 返回 400、默认 5；
+- retrieval `RequestValidationError` 统一为 400 error envelope；`SearchRequest` 禁止额外字段；
+- Verifier 不再要求 `matched_terms`（dense 纯语义命中可验证）。
+
+**卫生**
+
+- `.env` 权限收紧为 0600（本地文件，不入库）；
+- README Go 测试数改为不写死；系统测试 14 条；
+- Python 89 tests / Go tests / 14 系统测试通过。
+
+**未做**
+
+- `/readyz`、index lifecycle、claim-level verifier、真实 LLM 端到端回归仍未完成。
+
 ---
 
 ## 2. 工作区清单（已读）
@@ -751,6 +773,7 @@
 | T1.20 | DeepSeek live probe + Agent LLM 路径 | `DONE` | key 探测 200；LLM `/ask` ok；citation/number verifier；默认关闭 |
 | T1.21 | Verifier 数值单位换算 | `DONE` | 1,301.15 亿元 ↔ 130,115 百万元；真实 H1 问答通过 |
 | T1.22 | 初步工程完善：request ID / Compose 边界 / 文档同步 | `DONE` | 内部 model-gateway；无 pg/redis；14/14 system tests |
+| T1.23 | P0/P1 缺陷修复：Docker / timeout / request ID / 校验 | `DONE` | 89 Python tests；14/14 system tests；env 0600 |
 
 ### M2：Agent + 引用
 

@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/http"
 	"testing"
+	"time"
 )
 
 func TestNew(t *testing.T) {
@@ -17,5 +18,8 @@ func TestNew(t *testing.T) {
 	}
 	if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.WriteTimeout <= 0 || srv.IdleTimeout <= 0 {
 		t.Fatalf("timeouts must be positive: %+v", srv)
+	}
+	if srv.WriteTimeout < 90*time.Second {
+		t.Fatalf("WriteTimeout must cover LLM calls: %v", srv.WriteTimeout)
 	}
 }

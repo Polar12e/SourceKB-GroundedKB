@@ -343,3 +343,68 @@ func TestLLMDeclaredInsufficientEvidenceHasNoCitations(t *testing.T) {
 		t.Fatalf("body = %+v", body)
 	}
 }
+
+func TestHandlerRejectsInvalidTopKAndUnknownFields(t *testing.T) {
+	handler, err := NewHandler("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"question":"收入","top_k":0}`,
+		`{"question":"收入","unknown":true}`,
+		`{"question":"` + strings.Repeat("长", 2001) + `"}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(body))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("body %q: status = %d", body[:20], response.Code)
+		}
+	}
+}
+
+func TestHandlerMapsRetrieval400To400(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"unknown filter"}}`))
+	}))
+	defer retrieval.Close()
+
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"收入"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "retrieval_rejected") {
+		t.Fatalf("body = %s", response.Body.String())
+	}
+}
+
+func TestHandlerAcceptsDenseHitWithoutLiteralMatchedTerms(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"doc:p1:c0","document_id":"doc","text":"window","anchor_text":"语义命中","locator":{"page":1,"line_start":1,"line_end":2},"anchor":{"line_start":1,"line_end":2},"channels":["dense"],"score":0.8,"matched_terms":[]}]}`))
+	}))
+	defer retrieval.Close()
+
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"语义问题"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || len(body.Citations) == 0 {
+		t.Fatalf("dense hit should be accepted: %+v", body)
+	}
+}
