@@ -45,6 +45,23 @@ class HybridIndex:
         self.k = k
         self.depth = depth
 
+    @property
+    def documents(self) -> dict:
+        for _, channel, _ in self.channels:
+            docs = getattr(channel, "documents", None)
+            if docs:
+                return dict(docs)
+        return {}
+
+    def page_text(self, document_id: str, page: int) -> str:
+        for _, channel, _ in self.channels:
+            reader = getattr(channel, "page_text", None)
+            if callable(reader):
+                text = reader(document_id, page)
+                if text:
+                    return text
+        return ""
+
     def search(
         self,
         query: str,

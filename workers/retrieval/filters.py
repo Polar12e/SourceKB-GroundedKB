@@ -6,7 +6,17 @@ from collections.abc import Mapping
 
 from .documents import DocumentMeta
 
-FILTER_FIELDS = frozenset({"document_id", "company", "year", "doc_type"})
+FILTER_FIELDS = frozenset(
+    {
+        "document_id",
+        "company",
+        "year",
+        "doc_type",
+        "category",
+        "visibility",
+        "lifecycle_status",
+    }
+)
 
 
 def normalize_filters(filters: Mapping[str, str] | None) -> dict[str, str]:
@@ -46,5 +56,11 @@ def matches_filters(
     if "year" in filters and str(document.year) != filters["year"]:
         return False
     if "doc_type" in filters and document.doc_type != filters["doc_type"]:
+        return False
+    if "category" in filters and document.category != filters["category"]:
+        return False
+    if "visibility" in filters and document.visibility != filters["visibility"]:
+        return False
+    if "lifecycle_status" in filters and document.lifecycle_status != filters["lifecycle_status"]:
         return False
     return True

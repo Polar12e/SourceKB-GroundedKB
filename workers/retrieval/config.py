@@ -16,6 +16,14 @@ DEFAULT_CONFIG = ROOT / "config" / "retrieval.yaml"
 KNOWN_CHANNELS = {"bm25", "expanded", "dense", "hybrid"}
 
 
+class ChunkingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: Literal["page_lines", "section_clauses", "auto"] = "auto"
+    size: int = Field(default=360, gt=0)
+    overlap: int = Field(default=80, ge=0)
+
+
 class BM25Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -126,6 +134,7 @@ class RetrievalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     default_channel: str
+    chunking: ChunkingSettings = Field(default_factory=ChunkingSettings)
     bm25: BM25Settings
     window: WindowSettings
     rrf: RRFSettings

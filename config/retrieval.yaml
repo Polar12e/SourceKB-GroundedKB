@@ -1,5 +1,10 @@
 default_channel: expanded
 
+chunking:
+  strategy: auto
+  size: 360
+  overlap: 80
+
 bm25:
   k1: 1.5
   b: 0.75

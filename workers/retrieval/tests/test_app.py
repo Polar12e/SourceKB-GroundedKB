@@ -102,3 +102,105 @@ def test_search_rejects_unknown_body_field() -> None:
 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_search_filters_by_enterprise_kb_metadata() -> None:
+    index = BM25Index.from_pages(
+        [
+            Page("policy-new", 1, "差旅报销审批规定\n出差住宿上限 500 元"),
+            Page("policy-old", 1, "差旅报销审批规定\n出差住宿上限 400 元"),
+            Page("disclosure-1", 1, "差旅费及披露说明\n年度费用 500 元"),
+        ],
+        documents={
+            "policy-new": DocumentMeta(
+                "policy-new",
+                doc_type="policy",
+                title="差旅制度 2026 版",
+                category="policy",
+                visibility="internal",
+                lifecycle_status="active",
+            ),
+            "policy-old": DocumentMeta(
+                "policy-old",
+                doc_type="policy",
+                title="差旅制度 2023 版",
+                category="policy",
+                visibility="internal",
+                lifecycle_status="superseded",
+            ),
+            "disclosure-1": DocumentMeta(
+                "disclosure-1",
+                doc_type="annual_report",
+                title="2025 年报",
+                category="financial_disclosure",
+                visibility="public_shareholder",
+                lifecycle_status="active",
+            ),
+        },
+    )
+    local = TestClient(create_app(index))
+
+    response = local.post(
+        "/search",
+        json={
+            "query": "差旅住宿上限",
+            "filters": {
+                "category": "policy",
+                "visibility": "internal",
+                "lifecycle_status": "active",
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert [hit["document_id"] for hit in response.json()["hits"]] == ["policy-new"]
+
+
+def test_read_page_returns_full_and_sliced_lines() -> None:
+    index = BM25Index.from_pages(
+        [Page("policy-1", 2, "第三章 报销规定\n第十二条 住宿标准 500 元。\n第十三条 例外需总监审批。")],
+        documents={
+            "policy-1": DocumentMeta(
+                "policy-1",
+                title="内部费用制度",
+                category="policy",
+                visibility="internal",
+                lifecycle_status="active",
+            )
+        },
+    )
+    local = TestClient(create_app(index))
+
+    full = local.post("/read", json={"document_id": "policy-1", "page": 2})
+    assert full.status_code == 200
+    body = full.json()
+    assert body["total_lines"] == 3
+    assert body["line_start"] == 1
+    assert body["line_end"] == 3
+    assert "第十三条 例外需总监审批。" in body["text"]
+    assert body["numbered_text"].startswith("1: 第三章 报销规定")
+    assert body["title"] == "内部费用制度"
+    assert body["visibility"] == "internal"
+
+    sliced = local.post(
+        "/read",
+        json={"document_id": "policy-1", "page": 2, "line_start": 2, "line_end": 3},
+    )
+    assert sliced.status_code == 200
+    assert sliced.json()["text"] == "第十二条 住宿标准 500 元。\n第十三条 例外需总监审批。"
+    assert sliced.json()["numbered_text"].startswith("2: 第十二条")
+
+
+def test_read_page_rejects_bad_range_and_missing_page() -> None:
+    index = BM25Index.from_pages([Page("doc-a", 1, "第一行\n第二行")])
+    local = TestClient(create_app(index))
+
+    bad_range = local.post(
+        "/read",
+        json={"document_id": "doc-a", "page": 1, "line_start": 3, "line_end": 1},
+    )
+    assert bad_range.status_code == 400
+    assert bad_range.json()["error"]["code"] == "invalid_request"
+
+    missing = local.post("/read", json={"document_id": "doc-a", "page": 99})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "not_found"

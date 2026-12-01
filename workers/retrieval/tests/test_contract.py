@@ -50,3 +50,32 @@ def test_search_response_matches_contract() -> None:
         load_schema("search-response.schema.json"),
         registry=schema_registry(),
     ).validate(response.json())
+
+
+def test_eval_case_schema_allows_empty_gold_only_for_negative() -> None:
+    import pytest
+    from jsonschema import ValidationError
+
+    validator = Draft202012Validator(
+        load_schema("eval-case.schema.json"),
+        registry=schema_registry(),
+    )
+    validator.validate(
+        {
+            "case_id": "neg-1",
+            "question": "不存在的内部规定是什么？",
+            "type": "negative",
+            "gold_evidence": [],
+            "split": "dev",
+        }
+    )
+    with pytest.raises(ValidationError):
+        validator.validate(
+            {
+                "case_id": "pos-1",
+                "question": "营业收入是多少？",
+                "type": "lookup",
+                "gold_evidence": [],
+                "split": "dev",
+            }
+        )

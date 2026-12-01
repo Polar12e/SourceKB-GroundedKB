@@ -19,7 +19,6 @@
     },
     "gold_evidence": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "$ref": "evidence.schema.json"
       }
@@ -56,6 +55,22 @@
     },
     "split": {
       "enum": ["dev", "holdout", "diagnostic"]
+    }
+  },
+  "if": {
+    "properties": {
+      "type": {"const": "negative"}
+    },
+    "required": ["type"]
+  },
+  "then": {
+    "properties": {
+      "gold_evidence": {"minItems": 0}
+    }
+  },
+  "else": {
+    "properties": {
+      "gold_evidence": {"minItems": 1}
     }
   }
 }

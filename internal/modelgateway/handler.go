@@ -8,9 +8,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"grounded-kb.local/internal/platform/config"
 )
 
 type Config struct {
@@ -22,29 +23,13 @@ type Config struct {
 	Timeout   time.Duration
 }
 
-func envBool(key string) bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv(key)), "true")
-}
-
-func envOr(key, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-		return value
-	}
-	return fallback
-}
-
 func ConfigFromEnv() Config {
-	timeoutSeconds := 60
-	if raw := os.Getenv("LLM_TIMEOUT"); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			timeoutSeconds = parsed
-		}
-	}
-	keyEnv := envOr("LLM_API_KEY_ENV", "DEEPSEEK_API_KEY")
+	timeoutSeconds := config.EnvPositiveInt("LLM_TIMEOUT", 60)
+	keyEnv := config.EnvOr("LLM_API_KEY_ENV", "DEEPSEEK_API_KEY")
 	return Config{
-		Enabled:   envBool("LLM_ENABLED"),
-		BaseURL:   strings.TrimRight(envOr("LLM_BASE_URL", "https://api.deepseek.com"), "/"),
-		Model:     envOr("LLM_MODEL", "deepseek-chat"),
+		Enabled:   config.EnvBool("LLM_ENABLED"),
+		BaseURL:   strings.TrimRight(config.EnvOr("LLM_BASE_URL", "https://api.deepseek.com"), "/"),
+		Model:     config.EnvOr("LLM_MODEL", "deepseek-chat"),
 		APIKeyEnv: keyEnv,
 		APIKey:    os.Getenv(keyEnv),
 		Timeout:   time.Duration(timeoutSeconds) * time.Second,

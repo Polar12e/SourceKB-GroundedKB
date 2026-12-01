@@ -58,6 +58,46 @@ class TestChunking:
         assert [chunk.chunk_id for chunk in first] == [chunk.chunk_id for chunk in second]
         assert first[0].chunk_id == "doc-a:p1:c0"
 
+    def test_section_clauses_preserves_policy_clauses_and_breadcrumbs(self) -> None:
+        text = (
+            "第一章 总则\n"
+            "第一条 本制度适用于全体员工。\n"
+            "第二条 差旅费用需事前审批。\n"
+            "但紧急出差经总监批准后可事后补办。"
+        )
+        chunks = chunk_pages(
+            [Page(document_id="policy-1", page=1, text=text)],
+            size=360,
+            overlap=80,
+            strategy="auto",
+            documents={
+                "policy-1": DocumentMeta(
+                    "policy-1",
+                    doc_type="policy",
+                    category="policy",
+                )
+            },
+        )
+        assert len(chunks) == 3
+        assert chunks[1].text == "第一条 本制度适用于全体员工。"
+        assert chunks[1].section == "第一章 总则 > 第一条 本制度适用于全体员工。"
+        assert chunks[2].text == (
+            "第二条 差旅费用需事前审批。\n但紧急出差经总监批准后可事后补办。"
+        )
+        assert chunks[2].line_start == 3
+        assert chunks[2].line_end == 4
+        assert "第一章 总则" in (chunks[2].index_text or "")
+
+        index = BM25Index.from_pages(
+            [Page(document_id="policy-1", page=1, text=text)],
+            documents={"policy-1": DocumentMeta("policy-1", category="policy")},
+            chunk_strategy="auto",
+        )
+        hits = index.search("总则 紧急出差", top_k=1)
+        assert hits
+        assert hits[0].section is not None
+        assert hits[0].to_contract()["locator"]["section"] == hits[0].section
+
 
 class TestBM25:
     def test_income_statement_lookup(self) -> None:

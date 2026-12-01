@@ -16,6 +16,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.text import page_lines
+
 from .config import load_config
 from .corpus import load_pages_jsonl
 from .documents import load_documents_manifest
@@ -63,6 +65,29 @@ class SearchResponse(BaseModel):
     hits: list[SearchHit] = Field(default_factory=list)
 
 
+class ReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str = Field(min_length=1, max_length=128)
+    page: int = Field(ge=1)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
+
+
+class ReadResponse(BaseModel):
+    document_id: str
+    page: int
+    line_start: int
+    line_end: int
+    total_lines: int
+    text: str
+    numbered_text: str
+    title: str | None = None
+    category: str | None = None
+    visibility: str | None = None
+    lifecycle_status: str | None = None
+
+
 def _default_index():
     config = load_config(os.getenv("RETRIEVAL_CONFIG"))
     channel = os.getenv("RETRIEVAL_CHANNEL") or str(config["default_channel"])
@@ -94,11 +119,12 @@ def create_app(index=None) -> FastAPI:
 
     @application.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+        code = "not_found" if exc.status_code == 404 else "invalid_request"
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "error": {
-                    "code": "invalid_request",
+                    "code": code,
                     "message": str(exc.detail),
                 }
             },
@@ -141,6 +167,62 @@ def create_app(index=None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return SearchResponse(
             hits=[SearchHit(**hit.to_contract()) for hit in hits]
+        )
+
+    @application.post(
+        "/read",
+        response_model=ReadResponse,
+        response_model_exclude_none=True,
+        tags=["retrieval"],
+    )
+    def read_page(request: ReadRequest) -> ReadResponse:
+        if (
+            request.line_start is not None
+            and request.line_end is not None
+            and request.line_end < request.line_start
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="line_end must be >= line_start",
+            )
+
+        page_reader = getattr(active, "page_text", None)
+        raw_page = page_reader(request.document_id, request.page) if callable(page_reader) else ""
+        lines = page_lines(raw_page)
+        if not lines:
+            raise HTTPException(
+                status_code=404,
+                detail=f"page not found: {request.document_id} p.{request.page}",
+            )
+
+        total_lines = len(lines)
+        start = request.line_start or 1
+        end = min(request.line_end or total_lines, total_lines)
+        if start > total_lines:
+            raise HTTPException(
+                status_code=404,
+                detail=f"line_start {start} exceeds total_lines {total_lines}",
+            )
+
+        slice_lines = lines[start - 1 : end]
+        numbered = "\n".join(
+            f"{number}: {line}"
+            for number, line in enumerate(slice_lines, start=start)
+        )
+        documents = getattr(active, "documents", {}) or {}
+        meta = documents.get(request.document_id)
+        return ReadResponse(
+            document_id=request.document_id,
+            page=request.page,
+            line_start=start,
+            line_end=end,
+            total_lines=total_lines,
+            text="\n".join(slice_lines),
+            numbered_text=numbered,
+            title=(meta.title or None) if meta is not None else None,
+            category=(meta.category or None) if meta is not None else None,
+            visibility=(meta.visibility or None) if meta is not None else None,
+            lifecycle_status=(meta.lifecycle_status or None) if meta is not None else None,
         )
 
     return application

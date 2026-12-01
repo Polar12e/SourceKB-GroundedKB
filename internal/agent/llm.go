@@ -25,22 +25,45 @@ const (
 	abstainByModel    = "【证据不足，已拒答】\n\n根据已检索到的证据，无法回答该问题。"
 )
 
+type toolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type chatToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function toolCallFunction `json:"function"`
+}
+
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string         `json:"role"`
+	Content    string         `json:"content,omitempty"`
+	ToolCalls  []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
+	Model       string           `json:"model"`
+	Messages    []chatMessage    `json:"messages"`
+	Tools       []toolDefinition `json:"tools,omitempty"`
+	ToolChoice  string           `json:"tool_choice,omitempty"`
+	Temperature float64          `json:"temperature"`
+	MaxTokens   int              `json:"max_tokens"`
+}
+
+type chatUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
 }
 
 type chatResponse struct {
 	Choices []struct {
-		Message chatMessage `json:"message"`
+		Message      chatMessage `json:"message"`
+		FinishReason string      `json:"finish_reason"`
 	} `json:"choices"`
+	Usage chatUsage `json:"usage"`
 }
 
 type llmAnswer struct {
@@ -49,15 +72,19 @@ type llmAnswer struct {
 	Citations []string `json:"citations"`
 }
 
-type citationIndex struct {
-	hit searchHit
+type llmTrace struct {
+	Outcome          string
+	Steps            int
+	Tools            []string
+	PromptTokens     int
+	CompletionTokens int
 }
 
 var numberPattern = regexp.MustCompile(`\d[\d,]*(?:\.\d+)?`)
 
 // Chinese-numeral years appear verbatim in the PDF tables (二零二六年), while
 // models naturally answer "2026年". Folding only four-character digit runs keeps
-// magnitude numerals such as 一千三百 from being read digit by digit.
+// magnitude numerals such as 一千三百 out of the folding.
 var (
 	chineseDigitByRune = map[rune]byte{
 		'〇': '0', '零': '0', '○': '0',
@@ -88,15 +115,33 @@ func nearlyEqual(a, b float64) bool {
 	return math.Abs(a-b) <= 1e-6*math.Max(scale, 1)
 }
 
-// numberSupported accepts the same measurement even when the model converts
-// units (for example 130,115 百万元 -> 1,301.15 亿元).
-func numberSupported(answerNumber, citedText string) bool {
+func roundedMatch(rawAnswer string, answerVal, toolVal float64) bool {
+	if nearlyEqual(answerVal, toolVal) {
+		return true
+	}
+	decimals := 0
+	if dot := strings.IndexByte(rawAnswer, '.'); dot >= 0 {
+		decimals = len(rawAnswer) - dot - 1
+	}
+	tolerance := 0.5*math.Pow10(-decimals) + 1e-9
+	return math.Abs(answerVal-toolVal) <= tolerance
+}
+
+// numberSupported accepts numbers grounded verbatim, via ×100/÷100 unit
+// conversion, or computed by deterministic calc tool calls.
+func numberSupported(answerNumber, citedText string, toolNumbers []float64) bool {
 	if strings.Contains(citedText, answerNumber) {
 		return true
 	}
 	answerValue, ok := parseNumber(answerNumber)
 	if !ok {
 		return false
+	}
+	for _, toolValue := range toolNumbers {
+		if roundedMatch(answerNumber, answerValue, toolValue) ||
+			roundedMatch(answerNumber, answerValue, toolValue*100) {
+			return true
+		}
 	}
 	for _, citedNumber := range numberPattern.FindAllString(citedText, -1) {
 		citedValue, ok := parseNumber(citedNumber)
@@ -112,105 +157,183 @@ func numberSupported(answerNumber, citedText string) bool {
 	return false
 }
 
-func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string, hits []searchHit) (answer, error) {
-	if h.modelURL == "" {
-		return answer{}, errors.New("model gateway URL is empty")
+func truncateRunes(text string, limit int) string {
+	if limit <= 0 {
+		return ""
 	}
-	byID := make(map[string]searchHit, len(hits))
-	var evidence strings.Builder
-	for index, hit := range hits {
-		if index >= 5 {
-			break
-		}
-		byID[hit.ChunkID] = hit
-		fmt.Fprintf(&evidence, "[%s]\n%s\n\n", hit.ChunkID, strings.TrimSpace(hit.AnchorText))
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
 	}
+	return string(runes[:limit])
+}
 
-	system := "You are a grounded financial-document assistant. " +
-		"Answer only from the supplied evidence. Do not add facts, numbers, years, or entities absent from cited evidence. " +
-		"Return ONLY a JSON object with keys: answer (string), citations (array of exact chunk ids), status (\"ok\" or \"insufficient_evidence\"). " +
-		"Do not include markdown fences."
-	user := "Question:\n" + question + "\n\nEvidence:\n" + evidence.String() +
-		"\nIf evidence is insufficient, return status=\"insufficient_evidence\" and no citations."
-
-	requestBody := chatRequest{
-		Model:       "deepseek-chat",
-		Messages:    []chatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}},
-		Temperature: 0,
-		MaxTokens:   1024,
-	}
-	payload, err := json.Marshal(requestBody)
+func (h *Handler) callChat(ctx context.Context, requestID string, body chatRequest) (chatResponse, error) {
+	payload, err := json.Marshal(body)
 	if err != nil {
-		return answer{}, err
+		return chatResponse{}, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, h.modelURL+"/v1/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		return answer{}, err
+		return chatResponse{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Request-ID", requestID)
 	response, err := h.modelClient.Do(request)
 	if err != nil {
-		return answer{}, err
+		return chatResponse{}, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		return answer{}, fmt.Errorf("model gateway %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+		rawBody, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		return chatResponse{}, fmt.Errorf("model gateway %d: %s", response.StatusCode, strings.TrimSpace(string(rawBody)))
 	}
 	var chat chatResponse
 	if err := json.NewDecoder(response.Body).Decode(&chat); err != nil {
-		return answer{}, err
+		return chatResponse{}, err
 	}
 	if len(chat.Choices) == 0 {
-		return answer{}, errors.New("model returned no choices")
+		return chatResponse{}, errors.New("model returned no choices")
 	}
-	raw := strings.TrimSpace(chat.Choices[0].Message.Content)
+	return chat, nil
+}
+
+func formatInitialEvidence(pool *evidencePool) string {
+	var builder strings.Builder
+	for _, id := range pool.order {
+		item := pool.byID[id]
+		fmt.Fprintf(&builder, "[%s] (%s, page %d, lines %d-%d)\n%s\n\n",
+			item.ID, item.DocumentID, item.Page, item.LineStart, item.LineEnd, item.Text)
+	}
+	return builder.String()
+}
+
+func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string, hits []searchHit) (answer, llmTrace, error) {
+	if h.modelURL == "" {
+		return answer{}, llmTrace{}, errors.New("model gateway URL is empty")
+	}
+	pool := newEvidencePool(hits)
+	tools := agentToolSpecs()
+
+	system := "You are a grounded enterprise knowledge-base assistant serving shareholder disclosures and internal policies. " +
+		"Answer only from retrieved or read evidence and calc tool outputs. Do not add facts, numbers, years, or entities absent from cited evidence. " +
+		"Use read_page if a chunk cuts off table headers, units, or policy exception clauses; use calc for arithmetic. " +
+		"When ready to answer, return ONLY a JSON object with keys: answer (string), citations (array of exact evidence/chunk ids), " +
+		"status (\"ok\", \"insufficient_evidence\", or \"conflicting_evidence\"). Do not include markdown fences."
+	user := "Question:\n" + question + "\n\nInitial Evidence:\n" + formatInitialEvidence(pool) +
+		"\nIf evidence is insufficient, return status=\"insufficient_evidence\" and empty citations."
+
+	messages := []chatMessage{
+		{Role: "system", Content: system},
+		{Role: "user", Content: user},
+	}
+
+	maxSteps := h.maxSteps
+	if maxSteps < 1 {
+		maxSteps = defaultMaxAgentSteps
+	}
+
+	var trace llmTrace
+	var rawContent string
+	for step := 1; step <= maxSteps; step++ {
+		trace.Steps = step
+		req := chatRequest{
+			Model:       "deepseek-chat",
+			Messages:    messages,
+			Tools:       tools,
+			ToolChoice:  "auto",
+			Temperature: 0,
+			MaxTokens:   1024,
+		}
+		chat, err := h.callChat(ctx, requestID, req)
+		if err != nil {
+			return answer{}, trace, err
+		}
+		trace.PromptTokens += chat.Usage.PromptTokens
+		trace.CompletionTokens += chat.Usage.CompletionTokens
+
+		msg := chat.Choices[0].Message
+		if len(msg.ToolCalls) > 0 {
+			if step == maxSteps {
+				return answer{}, trace, errors.New("agent exceeded max tool steps")
+			}
+			messages = append(messages, chatMessage{
+				Role:      "assistant",
+				Content:   msg.Content,
+				ToolCalls: msg.ToolCalls,
+			})
+			for _, tc := range msg.ToolCalls {
+				result := h.executeTool(ctx, requestID, tc.Function.Name, tc.Function.Arguments, pool)
+				messages = append(messages, chatMessage{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    result,
+				})
+			}
+			continue
+		}
+		rawContent = msg.Content
+		break
+	}
+	trace.Tools = append([]string(nil), pool.toolsUsed...)
+
+	raw := strings.TrimSpace(rawContent)
 	raw = strings.TrimPrefix(raw, "```json")
 	raw = strings.TrimPrefix(raw, "```")
 	raw = strings.TrimSuffix(raw, "```")
 	var parsed llmAnswer
 	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &parsed); err != nil {
-		return answer{}, err
+		return answer{}, trace, err
 	}
 	if parsed.Status == "insufficient_evidence" {
+		trace.Outcome = "llm_insufficient"
 		return answer{
 			Answer:    abstainByModel,
 			Status:    "insufficient_evidence",
 			Citations: []citation{},
-		}, nil
+		}, trace, nil
 	}
-	if parsed.Status != "ok" || strings.TrimSpace(parsed.Answer) == "" || len(parsed.Citations) == 0 {
-		return answer{}, errors.New("model output is not a supported grounded answer")
+	if parsed.Status != "ok" && parsed.Status != "conflicting_evidence" {
+		return answer{}, trace, errors.New("model output has unsupported status")
+	}
+	if strings.TrimSpace(parsed.Answer) == "" {
+		return answer{}, trace, errors.New("model output answer is empty")
+	}
+	if parsed.Status == "ok" && len(parsed.Citations) == 0 {
+		return answer{}, trace, errors.New("model output is not a supported grounded answer")
 	}
 
-	chosen := make([]citationIndex, 0, len(parsed.Citations))
+	chosen := make([]evidenceItem, 0, len(parsed.Citations))
 	seen := map[string]bool{}
 	for _, id := range parsed.Citations {
 		if seen[id] {
 			continue
 		}
-		hit, ok := byID[id]
+		item, ok := pool.byID[id]
 		if !ok {
-			return answer{}, fmt.Errorf("model cited unknown chunk: %s", id)
+			return answer{}, trace, fmt.Errorf("model cited unknown chunk: %s", id)
 		}
 		seen[id] = true
-		chosen = append(chosen, citationIndex{hit: hit})
+		chosen = append(chosen, item)
 	}
-	if len(chosen) == 0 {
-		return answer{}, errors.New("model returned no known citations")
+	if parsed.Status == "ok" && len(chosen) == 0 {
+		return answer{}, trace, errors.New("model returned no known citations")
 	}
 
-	citedText := ""
-	for _, item := range chosen {
-		citedText += "\n" + item.hit.AnchorText
-	}
-	// Compare against both the raw evidence and a year-folded copy so that
-	// "2026年" in the answer is grounded by "二零二六年" in a PDF table header.
-	groundedText := citedText + "\n" + foldChineseYears(citedText)
-	for _, number := range numberPattern.FindAllString(parsed.Answer, -1) {
-		if !numberSupported(number, groundedText) {
-			return answer{}, fmt.Errorf("answer number %q is not present in cited evidence", number)
+	if len(chosen) > 0 {
+		var citedBuilder strings.Builder
+		for _, item := range chosen {
+			citedBuilder.WriteByte('\n')
+			citedBuilder.WriteString(item.Text)
+		}
+		citedText := citedBuilder.String()
+		// Compare against both raw evidence and a year-folded copy so that
+		// "2026年" in the answer is grounded by "二零二六年" in a PDF table header.
+		groundedText := citedText + "\n" + foldChineseYears(citedText)
+		for _, number := range numberPattern.FindAllString(parsed.Answer, -1) {
+			if !numberSupported(number, groundedText, pool.toolNumbers) {
+				return answer{}, trace, fmt.Errorf("answer number %q is not present in cited evidence", number)
+			}
 		}
 	}
 
@@ -219,14 +342,17 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 		if len(citations) == 3 {
 			break
 		}
-		hit := item.hit
 		citations = append(citations, citation{
-			DocumentID: hit.DocumentID,
-			Page:       hit.Locator.Page,
-			LineStart:  hit.Anchor.LineStart,
-			LineEnd:    hit.Anchor.LineEnd,
-			Quote:      strings.TrimSpace(hit.AnchorText),
+			DocumentID: item.DocumentID,
+			Page:       item.Page,
+			LineStart:  item.LineStart,
+			LineEnd:    item.LineEnd,
+			Quote:      truncateRunes(item.Text, 2000),
 		})
 	}
-	return answer{Answer: parsed.Answer, Status: "ok", Citations: citations}, nil
+	if citations == nil {
+		citations = []citation{}
+	}
+	trace.Outcome = "llm_" + parsed.Status
+	return answer{Answer: parsed.Answer, Status: parsed.Status, Citations: citations}, trace, nil
 }

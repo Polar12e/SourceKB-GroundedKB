@@ -58,6 +58,7 @@ class DenseIndex:
         documents: Mapping[str, DocumentMeta] | None = None,
         window_radius: int = WINDOW_RADIUS,
         window_max_chars: int = WINDOW_MAX_CHARS,
+        chunk_strategy: str = "page_lines",
     ) -> DenseIndex:
         page_text: dict[tuple[str, int], str] = {}
         for page in pages:
@@ -66,8 +67,14 @@ class DenseIndex:
                 raise ValueError(f"duplicate page: {page.document_id} page {page.page}")
             page_text[key] = page.text
 
-        chunks = chunk_pages(pages, size=size, overlap=overlap)
-        texts = [chunk.text for chunk in chunks]
+        chunks = chunk_pages(
+            pages,
+            size=size,
+            overlap=overlap,
+            strategy=chunk_strategy,
+            documents=documents,
+        )
+        texts = [chunk.index_text or chunk.text for chunk in chunks]
         tokens = [tokenize(text) for text in texts]
         vectors = embed_documents(
             texts,
@@ -140,7 +147,7 @@ class DenseIndex:
                 radius=self.window_radius,
                 max_chars=self.window_max_chars,
             )
-            chunk_terms = set(tokenize(chunk.text))
+            chunk_terms = set(tokenize(chunk.index_text or chunk.text))
             matched = tuple(
                 term for term in dict.fromkeys(tokenize(query)) if term in chunk_terms
             )
@@ -155,6 +162,7 @@ class DenseIndex:
                     anchor_start=chunk.line_start,
                     anchor_end=chunk.line_end,
                     anchor_text=chunk.text,
+                    section=chunk.section,
                     score=score,
                     matched_terms=matched,
                     channels=("dense",),

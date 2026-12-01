@@ -31,7 +31,10 @@ func New(target string) (http.Handler, error) {
 		return nil, err
 	}
 	reverse := httputil.NewSingleHostReverseProxy(parsed)
-	reverse.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
+	reverse.ErrorHandler = func(w http.ResponseWriter, r *http.Request, _ error) {
+		if requestID := r.Header.Get("X-Request-ID"); requestID != "" {
+			w.Header().Set("X-Request-ID", requestID)
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = w.Write([]byte(`{"error":{"code":"upstream_unavailable","message":"upstream service unavailable"}}`))

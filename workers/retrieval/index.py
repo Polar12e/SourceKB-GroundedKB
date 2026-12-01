@@ -58,6 +58,7 @@ class SearchHit:
     anchor_start: int | None = None
     anchor_end: int | None = None
     anchor_text: str | None = None
+    section: str | None = None
 
     @property
     def channel(self) -> str:
@@ -68,15 +69,18 @@ class SearchHit:
     def to_contract(self) -> dict[str, object]:
         anchor_start = self.anchor_start if self.anchor_start is not None else self.line_start
         anchor_end = self.anchor_end if self.anchor_end is not None else self.line_end
+        locator: dict[str, object] = {
+            "page": self.page,
+            "line_start": self.line_start,
+            "line_end": self.line_end,
+        }
+        if self.section:
+            locator["section"] = self.section
         return {
             "chunk_id": self.chunk_id,
             "document_id": self.document_id,
             "text": self.text,
-            "locator": {
-                "page": self.page,
-                "line_start": self.line_start,
-                "line_end": self.line_end,
-            },
+            "locator": locator,
             "anchor": {
                 "line_start": anchor_start,
                 "line_end": anchor_end,
@@ -117,7 +121,7 @@ class BM25Index:
         self.window_radius = window_radius
         self.window_max_chars = window_max_chars
         self.channel_name = channel_name
-        self.tokens = [tokenize(chunk.text) for chunk in chunks]
+        self.tokens = [tokenize(chunk.index_text or chunk.text) for chunk in chunks]
         self.term_counts = [Counter(tokens) for tokens in self.tokens]
         self.lengths = [len(tokens) for tokens in self.tokens]
         self.avg_length = sum(self.lengths) / len(self.lengths) if self.lengths else 0.0
@@ -145,6 +149,7 @@ class BM25Index:
         window_radius: int = WINDOW_RADIUS,
         window_max_chars: int = WINDOW_MAX_CHARS,
         channel_name: str = "bm25",
+        chunk_strategy: str = "page_lines",
     ) -> BM25Index:
         page_list = list(pages)
         page_text: dict[tuple[str, int], str] = {}
@@ -154,7 +159,13 @@ class BM25Index:
                 raise ValueError(f"duplicate page: {page.document_id} page {page.page}")
             page_text[key] = page.text
         return cls(
-            chunk_pages(page_list, size=size, overlap=overlap),
+            chunk_pages(
+                page_list,
+                size=size,
+                overlap=overlap,
+                strategy=chunk_strategy,
+                documents=documents,
+            ),
             page_text,
             k1=k1,
             b=b,
@@ -275,6 +286,7 @@ class BM25Index:
                     anchor_start=chunk.line_start,
                     anchor_end=chunk.line_end,
                     anchor_text=chunk.text,
+                    section=chunk.section,
                     score=score,
                     matched_terms=matched,
                     channels=(self.channel_name,),

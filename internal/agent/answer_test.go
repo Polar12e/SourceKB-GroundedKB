@@ -408,3 +408,212 @@ func TestHandlerAcceptsDenseHitWithoutLiteralMatchedTerms(t *testing.T) {
 		t.Fatalf("dense hit should be accepted: %+v", body)
 	}
 }
+
+func TestHandlerSetsRequestIDOnErrorsAndUnwrapsRetrievalMessage(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"unknown filter fields: foo"}}`))
+	}))
+	defer retrieval.Close()
+
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/ask", nil)
+	getResp := httptest.NewRecorder()
+	handler.ServeHTTP(getResp, getReq)
+	if getResp.Code != http.StatusMethodNotAllowed || getResp.Header().Get("X-Request-ID") == "" {
+		t.Fatalf("GET /ask status=%d reqID=%q", getResp.Code, getResp.Header().Get("X-Request-ID"))
+	}
+
+	badJSONReq := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"收入","extra":1}`))
+	badJSONResp := httptest.NewRecorder()
+	handler.ServeHTTP(badJSONResp, badJSONReq)
+	if badJSONResp.Code != http.StatusBadRequest || badJSONResp.Header().Get("X-Request-ID") == "" {
+		t.Fatalf("bad JSON status=%d reqID=%q", badJSONResp.Code, badJSONResp.Header().Get("X-Request-ID"))
+	}
+
+	filterReq := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"收入","filters":{"foo":"bar"}}`))
+	filterResp := httptest.NewRecorder()
+	handler.ServeHTTP(filterResp, filterReq)
+	var errOut errorBody
+	if err := json.Unmarshal(filterResp.Body.Bytes(), &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if errOut.Error.Code != "retrieval_rejected" || errOut.Error.Message != "unknown filter fields: foo" {
+		t.Fatalf("unexpected error = %+v", errOut)
+	}
+}
+
+func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"policy:p2:c0","document_id":"policy","text":"window","anchor_text":"第二条 差旅费用需事前审批。","locator":{"page":2,"line_start":2,"line_end":3},"anchor":{"line_start":2,"line_end":2},"channels":["expanded"],"score":2.5,"matched_terms":["差旅"]}]}`))
+		case "/read":
+			_, _ = w.Write([]byte(`{"document_id":"policy","page":2,"line_start":1,"line_end":3,"total_lines":3,"text":"第一章 总则\n第二条 差旅费用需事前审批。\n但紧急出差经总监批准后可事后补办。","numbered_text":"1: 第一章 总则\n2: 第二条 差旅费用需事前审批。\n3: 但紧急出差经总监批准后可事后补办。","category":"policy","visibility":"internal"}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer retrieval.Close()
+
+	step := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		step++
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if step == 1 {
+			if len(req.Tools) != 3 {
+				t.Fatalf("expected 3 tools, got %d", len(req.Tools))
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_page","arguments":"{\"document_id\":\"policy\",\"page\":2}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+			return
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role != "tool" || !strings.Contains(last.Content, "read:policy:p2:l1-3") {
+			t.Fatalf("expected read_page tool output, got %+v", last)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"answer\":\"差旅费用原则上需事前审批，但紧急出差经总监批准后可事后补办。\",\"citations\":[\"read:policy:p2:l1-3\"],\"status\":\"ok\"}"}}],"usage":{"prompt_tokens":20,"completion_tokens":12,"total_tokens":32}}`))
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"紧急出差能否事后补办审批？"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || !strings.Contains(body.Answer, "事后补办") {
+		t.Fatalf("body = %+v", body)
+	}
+	if len(body.Citations) != 1 || body.Citations[0].LineStart != 1 || body.Citations[0].LineEnd != 3 {
+		t.Fatalf("citations = %+v", body.Citations)
+	}
+}
+
+func TestLLMAgentUsesCalcToolAndAcceptsRoundedResult(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"doc:p1:c0","document_id":"doc","text":"window","anchor_text":"营业收入 2025年 130,115 百万元；2024年 120,000 百万元","locator":{"page":1,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.5,"matched_terms":["营业"]}]}`))
+	}))
+	defer retrieval.Close()
+
+	step := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		step++
+		if step == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"calc_1","type":"function","function":{"name":"calc","arguments":"{\"expression\":\"(130,115 - 120,000) / 120,000 * 100\"}"}}]},"finish_reason":"tool_calls"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"answer\":\"2025年营业收入同比增长8.43%。\",\"citations\":[\"doc:p1:c0\"],\"status\":\"ok\"}"}}]}`))
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"2025年营业收入同比增长多少？"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || !strings.Contains(body.Answer, "8.43%") {
+		t.Fatalf("calc result should be grounded: %+v", body)
+	}
+}
+
+func TestLLMAgentSupportsFollowUpSearchAndConflictingEvidence(t *testing.T) {
+	searchCount := 0
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		searchCount++
+		if searchCount == 1 {
+			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"p2023:p1:c0","document_id":"p2023","text":"w","anchor_text":"2023版规定住宿上限400元","locator":{"page":1,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.0,"matched_terms":["住宿"]}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"p2026:p1:c0","document_id":"p2026","text":"w","anchor_text":"2026版规定住宿上限500元","locator":{"page":1,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.5,"matched_terms":["住宿"]}]}`))
+	}))
+	defer retrieval.Close()
+
+	step := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		step++
+		if step == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"s_1","type":"function","function":{"name":"search_knowledge_base","arguments":"{\"query\":\"2026 住宿上限\"}"}}]},"finish_reason":"tool_calls"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"answer\":\"2023版规定400元，2026版规定500元，两版规则存在差异。\",\"citations\":[\"p2023:p1:c0\",\"p2026:p1:c0\"],\"status\":\"conflicting_evidence\"}"}}]}`))
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"住宿标准是多少？"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "conflicting_evidence" || len(body.Citations) != 2 {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
+func TestLLMFallsBackWhenMaxStepsExceeded(t *testing.T) {
+	retrieval := retrievalWithHit(t)
+	defer retrieval.Close()
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"calc","arguments":"{\"expression\":\"1+1\"}"}}]},"finish_reason":"tool_calls"}]}`))
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"营业收入是多少？"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || !strings.Contains(body.Answer, "未通过校验") {
+		t.Fatalf("expected extractive fallback, got %+v", body)
+	}
+}
+
+func TestEvalExpression(t *testing.T) {
+	val, err := evalExpression("(130,115 - 120,000) / 120,000 * 100")
+	if err != nil || !nearlyEqual(val, 8.429166666666667) {
+		t.Fatalf("evalExpression = %v, err = %v", val, err)
+	}
+	pct, err := evalExpression("25% * 400")
+	if err != nil || !nearlyEqual(pct, 100) {
+		t.Fatalf("percent eval = %v, err = %v", pct, err)
+	}
+	if _, err := evalExpression("1 / 0"); err == nil {
+		t.Fatal("expected division by zero error")
+	}
+	if _, err := evalExpression("1 + bad"); err == nil {
+		t.Fatal("expected invalid token error")
+	}
+}

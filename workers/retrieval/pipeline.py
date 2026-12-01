@@ -75,11 +75,15 @@ def build_channel(
     if name not in channels:
         raise ValueError(f"unknown retrieval channel: {name}")
     settings = channels[name] or {}
+    chunking = config.get("chunking", {})
     bm25_settings = config.get("bm25", {})
     window = config.get("window", {})
     common = {
         "k1": float(bm25_settings.get("k1", 1.5)),
         "b": float(bm25_settings.get("b", 0.75)),
+        "size": int(chunking.get("size", 360)),
+        "overlap": int(chunking.get("overlap", 80)),
+        "chunk_strategy": str(chunking.get("strategy", "page_lines")),
         "window_radius": int(window.get("radius", 2)),
         "window_max_chars": int(window.get("max_chars", 900)),
         "documents": documents,
@@ -108,6 +112,9 @@ def build_channel(
             pages,
             embedder,
             cache=cache or EmbeddingCache(),
+            size=common["size"],
+            overlap=common["overlap"],
+            chunk_strategy=common["chunk_strategy"],
             window_radius=common["window_radius"],
             window_max_chars=common["window_max_chars"],
             documents=documents,

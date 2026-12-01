@@ -1,27 +1,29 @@
 # 高保真知识库（GroundedKB）
 
-> **可溯源的 Agentic RAG 知识库平台**
-> 技术栈：Go + Python
-> 状态：M1 检索切片 / 本地可运行 / LLM + 拒答三态（2026-11-19）
-> 已打通 **Gateway → Agent → Retrieval → DeepSeek** 的本地链路；ingest、Web UI、LLM 质量评测仍在后续。
+> **面向企业内部的高保真知识库平台**：服务**股东信息披露查询**、**企业内部政策查找**与**内部透明平台**
+> 技术栈：Go（控制面与多工具协调）+ Python（解析、检索与评测）
+> 状态：M1.5 → M2 演进中（2026-12-01）
+> 已落地：**Gateway → 多工具 Agent（`search`/`read_page`/`calc`）→ Retrieval（`/search` + `/read` + 双模式切分）→ Model Gateway（DeepSeek）** 本地链路；`ingest` 持久化、政策/负例评测集、Web UI 仍在后续。
 
 ---
 
-## 1. 项目要解决什么
+## 1. 项目定位与设计目标
 
-企业内部文档和专业知识库通常有三个问题：
+企业内部知识库要同时服务**股东/外部披露核对**与**内部政策制度查找、透明公示**，常见有四类失真：
 
-1. **答案没有依据**：模型说得像真的，但无法定位原文；
-2. **引用不可核对**：只给文档名，不给页码/行/片段；
-3. **没有拒答**：没有证据时仍然硬答。
+1. **答案没有依据**：模型说得像真的，但无法定位原文文件与条款；
+2. **引用不可核对**：只给文档名，不给页码、章节、行号与原文片段，或者表格/条款被切碎断章取义；
+3. **没有拒答与冲突意识**：没有证据时硬答，或拿已废止的旧制度回答现行规定；
+4. **内外口径混杂**：内部管理制度与对外股东披露数据缺少可见性边界。
 
-GroundedKB 的目标是把“高保真”变成可度量的系统能力：
+GroundedKB 的设计目标是把“高保真”与“内部透明”落成可度量的工程能力：
 
-- **Citation fidelity**：每个结论能定位到文档/页码/行/原文；
-- **Answer faithfulness**：答案中的事实能被证据支持；
-- **Abstention fidelity**：没有证据时明确拒答；
-- **Retrieval quality**：混合检索 + 可评估的召回；
-- **Agent traceability**：工具调用、检索、回答都有 trace。
+- **Citation fidelity（可核对引用）**：每个结论定位到文档、页码/章节、行区间与原文片段（`anchor_text`）；
+- **Answer faithfulness（事实忠实）**：结论来自检索/读页原文或确定性计算工具（`calc`），不靠模型心算或参数记忆；
+- **Abstention & Conflict fidelity（拒答与冲突识别）**：无证据或定位不合法时由前闸确定性拒答（不调模型）；多版本/多口径冲突时显式标出（`conflicting_evidence`）；
+- **Governance & Transparency（透明治理）**：通过 `category`（内容域）、`visibility`（股东公开 vs 内部全员）、`lifecycle_status`（`active` vs `superseded`）区分文档适用边界与时效；
+- **Retrieval quality & Dual-mode chunking（小块定位 + 读页补全）**：对报表/披露类保持小锚点页行切分，对政策/章程类按章节条款切分（不劈断规则与例外），再通过 Agent `read_page` 按需看全页/全表；
+- **Agent traceability（全链路追踪）**：记录 `X-Request-ID` / `trace_id`、工具序列、耗时、token 与回退原因，用于在线审计与离线回归。
 
 ---
 
@@ -29,16 +31,16 @@ GroundedKB 的目标是把“高保真”变成可度量的系统能力：
 
 第一版不做：
 
-- 通用行业知识库 SaaS；
-- 完整多租户/计费/合规；
-- 自研向量数据库/ANN；
-- 全类型文档 OCR；
-- 模型训练/微调；
-- 生产级高可用。
+- 通用公有云多租户 SaaS 计费体系；
+- 复杂细粒度 RBAC 权限审批流（先以 `visibility` 粗粒度隔离边界）；
+- 自研向量数据库 / ANN 引擎；
+- 全类型无约束 OCR 管线；
+- 模型训练 / 微调；
+- 生产级多活高可用与过早拆分 K8s/多引擎集群。
 
 第一版的目标是：
 
-> 一条可复现、可评测、可解释的文档 RAG + Agent 平台切片。
+> 一条**可复现、可评测、可解释、兼具股东披露查证与内部政策透明查找能力**的 RAG + 多工具 Agent 平台切片。
 
 ---
 
@@ -60,16 +62,16 @@ Ingest Worker (Go)
 Eval Service (Python)
    └─ Benchmark / citation / abstention / cost
 
-Storage
-   Postgres + Object Storage + Redis + Vector DB
+Storage（演进目标，借鉴 WeKnora 收敛设计）
+   单 PostgreSQL（文档元数据 / 任务状态 / 页原文 / Trace + pgvector 与全文检索）为主，按需引入对象存储；暂不引入重型多引擎集群
 ```
 
 原则：
 
-- **Go 负责服务、并发、状态、部署；**
-- **Python 负责检索算法、embedding、解析、评测；**
-- **C++ 暂不引入；只有 benchmark 证明热点后再考虑；**
-- 先做模块化单体 + 清晰的进程边界，不提前上微服务/K8s。
+- **Go 负责协调、并发、工具编排、超时与统一边缘边界（故意保留服务化分工，并避免跨跳重复冗余检验）；**
+- **Python 负责文档解析、检索算法、embedding 与离线评测；**
+- **小块精准定位 + 真 Agent 按需读页（`read_page`）+ 确定性算术工具（`calc`）**，不在静态切分阶段盲目切超大 chunk；
+- **先观察内部 trace 准确度与性能数据，再推进外部契约字段扩展与异步基础设施。**
 
 ---
 
@@ -101,61 +103,60 @@ grounded-kb/
 │  ├─ openapi.yaml
 │  ├─ schemas/
 │  └─ examples/
-├─ services/                  # Go 服务
-│  ├─ gateway/                # /healthz + /search + /ask 代理
-│  ├─ ingest/                 # 健康检查骨架
-│  ├─ agent/                  # /ask 抽取式回答
-│  └─ model-gateway/          # /v1/chat/completions（DeepSeek）
-├─ internal/                  # Go 共享包：config/health/httpserver/service/proxy/agent
+├─ services/                  # Go 服务（负责协调与服务边界）
+│  ├─ gateway/                # /healthz + /search + /ask 反代 + 请求追踪
+│  ├─ ingest/                 # 健康检查骨架（待接入存储与异步任务）
+│  ├─ agent/                  # /ask 多工具编排（search/read_page/calc）+ 校验/回退
+│  └─ model-gateway/          # /v1/chat/completions（DeepSeek，默认关闭）
+├─ internal/                  # Go 共享包：config/health/httpserver/service/proxy/agent/modelgateway
 ├─ workers/                   # Python worker
-│  ├─ retrieval/              # 四通路：bm25/expanded/dense/hybrid
+│  ├─ retrieval/              # 四通路 + /search + /read + 双模式切分 + 企业元数据过滤
 │  ├─ embedding/              # LSA / OpenAI-compatible
-│  └─ parser/                 # PDF 解析 + 可选 OCR
+│  └─ parser/                 # PDF 解析 + 可选 OCR（后续扩 DOCX/Markdown）
 ├─ eval/                      # dataset / runner / reports
 ├─ core/                      # 共享文本/名词表/算法
 ├─ domains/
-│  └─ finance/                # 财务名词配置 + 参数
+│  └─ finance/                # 财务/股东披露垂直配置（terms.json；后续补 policy 域）
 ├─ deploy/                    # Compose + Dockerfile
 │  ├─ compose.yaml
 │  └─ docker/go-service.Dockerfile
 └─ tests/e2e/                 # 黑盒系统测试
 ```
 
-当前可运行的是：Python retrieval（四通路 + filters + 简繁）、Go gateway/agent/model-gateway 本地切片、10 文档语料、Midea 10 题与跨文档 40 题评测，以及默认关闭的 DeepSeek 回答路径。ingest 上传/索引、Web UI、LLM 质量评测仍是后续。
+当前可运行的是：Python retrieval（四通路 + `/search` / `/read` + 简繁归一 + `page_lines`/`section_clauses` 双模式切分 + 财务与企业治理过滤）、Go gateway/agent/model-gateway 本地切片（含多工具 `search_knowledge_base`/`read_page`/`calc` 循环与结构化 `ask trace`）、10 文档语料、Midea 10 题与跨文档 40 题评测，以及默认关闭的 DeepSeek 回答路径。ingest 持久化入库、多格式（DOCX/MD）解析、政策/负例评测集、Web UI 仍在后续。
 
 ---
 
 ## 5. 当前状态
 
-- [x] 项目命名与定位
-- [x] 技术栈边界：Go + Python
-- [x] 架构文档
-- [x] 旧项目资产盘点与迁移原则
-- [x] Go 服务框架：gateway / ingest / agent / model-gateway + `/healthz`
-- [x] Python retrieval：BM25 + hit window + filters + 简繁归一
-- [x] 四通路通用化：bm25 / expanded / dense / hybrid 由 config/retrieval.yaml 驱动
-- [x] 证据级评测：chunk anchor、channels、chunk Hit/Recall/nDCG、报告指纹
+- [x] 项目命名与定位（企业内部知识库：股东披露 + 内部政策查找 + 透明平台）
+- [x] 技术栈边界：Go 协调编排 + Python 解析检索评测
+- [x] 架构文档与 9 张运行时/架构流程图
+- [x] Go 四服务边界：gateway / ingest / agent / model-gateway + `/healthz` + 全路径 `X-Request-ID`
+- [x] Python retrieval：BM25 + hit window + 简繁归一 + `POST /read` 全页/行区间读取
+- [x] 双模式切分：报表/披露 `page_lines`（360/80）+ 政策/治理 `section_clauses`（按章节条款切分 + `locator.section`）
+- [x] 企业元数据过滤：支持 `company` / `year` / `doc_type` / `document_id` 与 `category` / `visibility` / `lifecycle_status`
+- [x] 四通路通用化：bm25 / expanded / dense / hybrid 由 `config/retrieval.yaml` 驱动
+- [x] 证据级评测：chunk anchor、channels、chunk Hit/Recall/nDCG、报告指纹、放开 `negative` 负例契约
 - [x] Dense provider：lsa / openai（base_url/model/dim + env key + cache identity）
 - [x] RAG 资产：财务名词表（terms.json）/ LSA / OpenAI-compatible provider
-- [x] 本地端到端切片：gateway → agent → retrieval（默认抽取式 + 拒答兜底）
+- [x] 本地端到端切片：gateway → agent → retrieval（抽取式基线 + 确定性拒答兜底）
 - [x] Midea 10 题 benchmark：Hit@4=1.000 / Recall@4=0.975 / MRR=1.000
 - [x] 跨文档 40 题 A/B：chunk 级 + 尺度无关 prior 后 expanded 0.875 / hybrid 0.850，默认保持 expanded
-- [x] 10 文档本地语料：PDF parser + manifest + 页级 JSONL
+- [x] 10 文档本地语料：PDF parser + manifest + 页级 JSONL（含 Xiaomi 3 份 OCR）
 - [x] 契约 v0 草案：13 个 JSON Schema + OpenAPI（待评审冻结）
-- [x] Compose + Dockerfile（`config` 校验通过；未在会话内运行）
+- [x] Compose + Dockerfile（已修复 `config/` 复制与 `PyYAML` 依赖；`config` 校验通过，待实机 `up --build` 验证）
 - [x] CI 骨架
-- [x] 89 个 Python 测试 + Go 测试（service / proxy / agent / model-gateway）
-- [x] 14 条黑盒系统测试：retrieval/agent/gateway/model-gateway + 错误契约
-- [x] LLM 路径：DeepSeek `deepseek-chat` + Agent 调用/校验/fallback（默认关闭，抽取式警告）
-- [x] DeepSeek live probe：HTTP 200，真实 `/ask` 返回 ok + citation
-- [x] 拒答三态：LLM 生成 / 校验失败回退抽取式 / 确定性拒答；拒答路径不调用模型
-- [x] 引用与数值 verifier：anchor + locator + score + matched_terms、单位换算（百万元 ↔ 亿元）、中文数字年份折叠（`二零二六年` ↔ `2026年`）
-- [ ] 契约 v0 评审冻结
-- [x] Xiaomi 3 份 OCR：415/127/127 页，已合入 corpus，manifest=ocr
-- [ ] 第一个 ingest pipeline（数据库/索引服务）
+- [x] 95 个 Python 测试 + 35 个 Go 顶层测试（含子测试共 45 PASS，race 检测通过）
+- [x] 16 条黑盒系统测试：retrieval（`/search` + `/read`）/ agent / gateway / model-gateway + 错误契约
+- [x] 多工具 Agent + LLM 路径：DeepSeek `deepseek-chat` + `search_knowledge_base` / `read_page` / `calc` 工具环 + 校验/回退 + 结构化 `ask trace`
+- [x] 拒答与冲突四态：`ok`（LLM 生成或回退抽取式）/ `insufficient_evidence` / `unverified` / `conflicting_evidence`；无证据不调模型
+- [x] 引用与数值 verifier：支持 `chunk_id` 与 `read:...` 证据引用、单位换算（×100）、中文数字年份折叠（`二零二六年` ↔ `2026年`）及 `calc` 工具计算结果落地校验
+- [ ] 契约 v0 评审冻结（含观察真实 Agent 准确度/性能后决定是否外露元字段）
+- [ ] 内部政策/治理多格式解析（DOCX / Markdown）与政策 + 负例混合评测集
+- [ ] 第一个 ingest pipeline（收敛向单 PostgreSQL / `pgvector` + 文档级原子更新）
 - [ ] LLM 质量评测与拒答指标（abstention precision/recall、false-answer rate）
-- [ ] 默认开启 LLM（当前 `LLM_ENABLED=false`）
-- [ ] 40 题 `acceptable_evidence` / `hard_negatives` 人工复核
+- [ ] 默认开启 LLM（`.env.example` 默认 `LLM_ENABLED=false`）
 - [ ] Web UI（HTTP API 基础已可用）
 
 ---
@@ -178,8 +179,8 @@ make run-local
 | 服务 | 端口 | 说明 |
 |---|---:|---|
 | gateway | 8080 | `/healthz`、`/search`、`/ask` |
-| retrieval | 8081 | FastAPI `/search` |
-| agent | 8083 | `/ask`；LLM 关闭时抽取式，开启后经 verifier 生成或拒答 |
+| retrieval | 8081 | FastAPI `/search`、`/read` |
+| agent | 8083 | `/ask`；LLM 关闭时抽取式，开启后运行 `search`/`read_page`/`calc` 工具环并经 verifier 生成或拒答 |
 | model-gateway | 8084 | DeepSeek `/v1/chat/completions`（默认关闭） |
 
 只想先看懂运行链路：打开 [docs/diagrams/](docs/diagrams/)，按 **01 启动 → 02 运行时序 → 04 三态决策** 看一遍；本机可双击 `index.html` 浏览图片版。
@@ -198,12 +199,12 @@ curl -X POST http://127.0.0.1:8080/ask \
   -d '{"question":"2023年营业成本为什么重述？","top_k":3}'
 ```
 
-`/ask` 有三种结局，用响应里的 `status` 区分：
+`/ask` 响应里的 `status` 区分答案结局：
 
 | 结局 | `status` | 触发条件 | 是否调用模型 |
 |---|---|---|---|
-| LLM 生成 | `ok` | 模型返回合法 JSON，citation 命中本次检索的 chunk，答案中每个数字都能在被引用原文中找到 | 是 |
-| 抽取式回退 | `ok` | LLM 未启用；或调用/解析失败、citation 未知、数字无依据；答案前缀标明回退原因 | 否 / 是 |
+| LLM 生成 | `ok` / `conflicting_evidence` | 模型返回合法 JSON（可经多步 `read_page`/`calc` 工具调用），citation 命中本次检索或读页证据，答案中每个数字都能在被引用原文或 `calc` 输出中找到 | 是 |
+| 抽取式回退 | `ok` | LLM 未启用；或调用/解析失败、超步数、citation 未知、数字无依据；答案前缀标明回退原因 | 否 / 是 |
 | 拒答 | `insufficient_evidence`、`unverified` | 检索无命中、片段页码或行号不合法、或模型自判证据不足 | 前两种否 |
 
 答案前缀会显式标明结局与回退原因：
@@ -233,10 +234,10 @@ agent → model-gateway → DeepSeek → verifier
 
 verifier 逐项核对，任一项失败即回退抽取式答案（并保留 `citations` 供人工核对）：
 
-1. citation 必须命中本次检索返回的 chunk id，未知 chunk 直接判失败；
-2. 答案中的每个数字必须能在被引用原文中找到，允许单位换算（`130,115 百万元` ≈ `1,301.15 亿元`）；
+1. citation 必须命中本次检索返回的 `chunk_id` 或 `read_page` 拉取的 `read:...` 证据 ID，未知引用直接判失败；
+2. 答案中的每个数字必须能在被引用原文或本次 `calc` 工具确定性计算结果中找到，允许单位换算（`130,115 百万元` ≈ `1,301.15 亿元`）与 `calc` 合理舍入；
 3. 中文数字年份先折叠再比对（原文 `二零二六年` 可支撑答案 `2026年`），只折叠 4 位数字串，避免把 `一千三百` 之类的量级读成数字；
-4. `status` 只能是 `ok` / `insufficient_evidence`，`ok` 必须带非空答案和引用，否则按失败处理。
+4. `status` 只能是 `ok` / `insufficient_evidence` / `conflicting_evidence`，`ok` 必须带非空答案和引用，否则按失败处理。
 
 默认读取 `data/private/corpus/pages.jsonl`；如果没有 corpus，脚本会警告，`/search` 返回空、`/ask` 拒答。详细数据约定见 [data/README.md](data/README.md)。
 
@@ -282,7 +283,7 @@ docker compose -f deploy/compose.yaml config
 docker compose -f deploy/compose.yaml up --build
 ```
 
-Retrieval 容器挂载 `../data:/data:ro`，读取 `/data/private/corpus/pages.jsonl` 与 `/data/manifests/documents.json`。当前会话无法连接 Docker socket；`up` 请在宿主机终端执行。
+Retrieval 容器挂载 `../data:/data:ro`，读取 `/data/private/corpus/pages.jsonl` 与 `/data/manifests/documents.json`（本地可执行 `docker compose -f deploy/compose.yaml up --build` 验证容器链路）。
 
 ### 6.5 评测
 
@@ -291,7 +292,7 @@ make eval          # Midea 10 题
 make eval-ab       # Midea 四通路 A/B
 make eval-crossdoc # 跨文档 40 题，按 company/split 分组
 make check-all     # Go + Python + contracts + compose config
-make test-system   # 14 条黑盒系统测试（fixture）
+make test-system   # 16 条黑盒系统测试（fixture）
 ```
 
 Midea baseline：**Hit@4=1.000 / Recall@4=0.975 / MRR=1.000**。跨文档结论与失败分析见 [eval/reports/channels_crossdoc_v1.md](eval/reports/channels_crossdoc_v1.md)。

@@ -97,3 +97,13 @@ def test_pages_keep_the_best_channel_hit_metadata() -> None:
     assert hit.chunk_id == "doc:p1:c0"
     assert hit.channel == "a"
     assert hit.channels == ("a", "b")
+
+
+def test_hybrid_delegates_page_text() -> None:
+    class ReadableChannel(StubChannel):
+        def page_text(self, document_id: str, page: int) -> str:
+            return "整页原文" if (document_id, page) == ("doc", 1) else ""
+
+    index = HybridIndex([("a", ReadableChannel([("doc", 1)]), 1.0)])
+    assert index.page_text("doc", 1) == "整页原文"
+    assert index.page_text("doc", 2) == ""

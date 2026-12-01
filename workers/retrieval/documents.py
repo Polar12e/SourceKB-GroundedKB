@@ -15,6 +15,10 @@ class DocumentMeta:
     doc_type: str = ""
     title: str = ""
     text_quality: str = ""
+    category: str = ""
+    visibility: str = ""
+    lifecycle_status: str = ""
+    effective_date: str = ""
 
 
 def load_documents_manifest(path: str | Path) -> dict[str, DocumentMeta]:
@@ -36,5 +40,9 @@ def load_documents_manifest(path: str | Path) -> dict[str, DocumentMeta]:
             doc_type=str(entry.get("doc_type", "")),
             title=str(entry.get("title", "")),
             text_quality=str(entry.get("text_quality", "")),
+            category=str(entry.get("category", "")),
+            visibility=str(entry.get("visibility", "")),
+            lifecycle_status=str(entry.get("lifecycle_status", "")),
+            effective_date=str(entry.get("effective_date", "")),
         )
     return documents

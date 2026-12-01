@@ -239,5 +239,38 @@
       "error_shape": true,
       "error_code": "llm_disabled"
     }
+  },
+  {
+    "id": "read_page_hit",
+    "service": "retrieval",
+    "method": "POST",
+    "path": "/read",
+    "body": {
+      "document_id": "midea-2024",
+      "page": 1
+    },
+    "expect": {
+      "status": 200,
+      "json_contains": {
+        "document_id": "midea-2024",
+        "page": 1,
+        "total_lines": 3
+      }
+    }
+  },
+  {
+    "id": "read_page_missing",
+    "service": "retrieval",
+    "method": "POST",
+    "path": "/read",
+    "body": {
+      "document_id": "midea-2024",
+      "page": 99
+    },
+    "expect": {
+      "status": 404,
+      "error_shape": true,
+      "error_code": "not_found"
+    }
   }
 ]

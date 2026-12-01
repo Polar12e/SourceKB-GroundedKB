@@ -1,10 +1,11 @@
 # GroundedKB 新项目交接文档
 
 > 项目名：高保真知识库（GroundedKB）
-> 定位：可溯源的 Agentic RAG 知识库平台
-> 技术栈：Go + Python
-> 状态：**M1.5 证据型 RAG 原型；四通路/证据级评测、Agent + LLM 路径、系统测试与 Xiaomi OCR 已落地；ingest/索引生命周期待补**
+> 定位：面向企业内部的知识库平台，服务股东披露查询、内部政策查找与内部透明平台
+> 技术栈：Go（协调编排与多工具 Agent）+ Python（解析、检索与评测）
+> 状态：**M1.5 → M2 演进中；多工具可读页 Agent、双模式切分（报表/政策）、企业治理过滤与结构化 trace 已落地；持久化 ingest 与政策/负例评测集待补**
 > 创建日期：2026-11-18
+> 更新日期：2026-12-01
 
 ---
 
@@ -31,9 +32,10 @@
 - 10 文档本地语料：PDF parser + manifest + 页级 JSONL（美的/腾讯/中芯国际/小米）；
 - 10 题 retrieval eval：Hit@4=1.000 / Recall@4=0.975 / MRR=1.000，与旧 `bm25` 一致；
 - 跨文档 40 题 A/B：chunk 级 + prior 后 expanded 0.875 / hybrid 0.850，默认保持 expanded；
-- 本地端到端切片：gateway /search + /ask → retrieval；agent 抽取式回答/拒答；
+- 面向企业知识库演进（2026-12-01）：retrieval 新增 `POST /read`、双模式切分（`page_lines` / `section_clauses`）及 `category`/`visibility`/`lifecycle_status` 过滤；Agent 升级为 `search`/`read_page`/`calc` 多工具闭环与结构化 `ask trace`；`eval-case` 契约放开 `negative` 负例；95 个 Python 测试 + 35 个 Go 顶层测试（45 PASS）+ 16 条系统测试全过；
+- 本地端到端切片：gateway /search + /ask → retrieval；agent 抽取式回答/多工具 LLM 生成/拒答；
 - 契约 v0 草案（13 个 JSON Schema + OpenAPI）；
-- Compose / Dockerfile 骨架（`config` 校验通过，未在会话内运行）；
+- Compose / Dockerfile 骨架（已修复 `config/` 与 `PyYAML` 打包缺口；`config` 校验通过，待实机 `up --build`）；
 - CI 骨架。
 
 未完成：
@@ -60,22 +62,17 @@
 
 ### 一句话
 
-> 让每个答案都能回到原文：可溯源的 Agentic RAG 知识库平台。
+> **面向企业内部的高保真透明知识库**：服务股东披露查证与企业内部政策查找，让每个答案都能回到原文、没有依据明确拒答。
 
 ### 高保真的定义
 
-不是营销词，而是三项可度量能力：
+不是营销词，而是五项可度量与可治理能力：
 
-1. **Citation fidelity**：答案能定位到文档、页码、行、原文片段；
-2. **Answer faithfulness**：事实能被证据支持；
-3. **Abstention fidelity**：没有证据时明确拒答。
-
-加上检索和 Agent 的可观测性：
-
-- hybrid retrieval（BM25 + dense + RRF）；
-- metadata filter；
-- 工具调用 trace；
-- 成本/token/延迟统计。
+1. **Citation fidelity**：答案能定位到文档、页码/章节、行区间、原文片段；
+2. **Answer faithfulness**：事实来自原文或确定性计算工具（`calc`），不编造不心算；
+3. **Abstention & Conflict fidelity**：没有证据时明确拒答；多版本/多口径冲突显式提示（`conflicting_evidence`）；
+4. **Governance & Transparency**：通过 `category`、`visibility`、`lifecycle_status` 隔离股东公开口径与内部制度、区分现行有效与已废止版本；
+5. **Traceability & Retrieval quality**：多通路检索、小块定位 + `read_page` 读页、工具序列与成本/延迟完整可观测。
 
 ### 非目标
 

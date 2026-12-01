@@ -4,12 +4,12 @@ Go 服务边界：
 
 | 服务 | 职责 | 状态 |
 |---|---|---|
-| `gateway` | HTTP API、认证、限流、trace | 骨架 + `/search` `/ask` 代理 |
-| `ingest` | 上传、任务状态、幂等、队列 | 骨架（`/healthz`） |
-| `agent` | 工具注册、策略、超时、step trace | `/ask` 抽取式/受控 LLM 回答 + anchor citation / unverified |
-| `model-gateway` | provider 路由、重试、成本统计 | `/v1/chat/completions` 准备；DeepSeek；默认关闭 |
+| `gateway` | HTTP API、反代、request ID 追踪 | 骨架 + `/search` `/ask` 反代 + 全路径 `X-Request-ID` |
+| `ingest` | 上传、任务状态、幂等、索引入库 | 骨架（`/healthz`） |
+| `agent` | 多工具编排、超时、校验兜底、结构化 trace | `/ask` 抽取式 / 多工具 LLM（`search_knowledge_base` / `read_page` / `calc`）+ 拒答/冲突 |
+| `model-gateway` | provider 路由、模型锁控、超时 | `/v1/chat/completions`（DeepSeek，默认关闭） |
 
-当前为 M0 可运行切片：gateway → agent → retrieval；model-gateway 已有 DeepSeek 路由但默认关闭；ingest 仍只有健康检查。
+当前为可运行切片：gateway → agent（多工具）→ retrieval（`/search` + `/read`）；model-gateway 默认关闭；ingest 仍只有健康检查，后续按单 Postgres 路线演进。
 
 第一版优先：
 

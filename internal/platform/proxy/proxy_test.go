@@ -45,3 +45,20 @@ func TestWithRequestIDInjectsAndMirrorsHeader(t *testing.T) {
 		t.Fatalf("request id headers = %v", values)
 	}
 }
+
+func TestProxyErrorHandlerPreservesRequestID(t *testing.T) {
+	handler, err := New("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/search", nil)
+	response := httptest.NewRecorder()
+	WithRequestID(handler).ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d", response.Code)
+	}
+	if response.Header().Get("X-Request-ID") == "" {
+		t.Fatal("expected X-Request-ID on 502 error response")
+	}
+}

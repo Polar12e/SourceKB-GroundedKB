@@ -4,26 +4,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 
 	agentapi "grounded-kb.local/internal/agent"
+	"grounded-kb.local/internal/platform/config"
 	"grounded-kb.local/internal/platform/service"
 )
 
-func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
-}
-
 func main() {
-	retrievalURL := envOr("RETRIEVAL_URL", "http://127.0.0.1:8081")
-	modelURL := envOr("MODEL_GATEWAY_URL", "http://127.0.0.1:8084")
-	llmEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("LLM_ENABLED")), "true")
-	handler, err := agentapi.NewHandlerWithLLM(retrievalURL, modelURL, llmEnabled)
+	retrievalURL := config.EnvOr("RETRIEVAL_URL", "http://127.0.0.1:8081")
+	modelURL := config.EnvOr("MODEL_GATEWAY_URL", "http://127.0.0.1:8084")
+	llmEnabled := config.EnvBool("LLM_ENABLED")
+	maxSteps := config.EnvPositiveInt("AGENT_MAX_STEPS", 5)
+	handler, err := agentapi.NewHandlerWithOptions(retrievalURL, modelURL, llmEnabled, maxSteps)
 	if err != nil {
-		slog.Error("invalid retrieval URL", "error", err)
+		slog.Error("invalid agent configuration", "error", err)
 		os.Exit(1)
 	}
 

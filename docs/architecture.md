@@ -1,17 +1,18 @@
 # GroundedKB 架构设计
 
-> 状态：设计稿 + 当前实现快照；四通路/证据级评测、Agent + LLM 路径、系统测试已落地；ingest/索引生命周期待补。
-> 目标：可溯源的 Agentic RAG 知识库平台；Go 负责服务边界，Python 负责检索/模型/评测。
+> 状态：设计稿 + 当前实现快照（2026-12-01）；四通路检索、`/read` 读页、双模式切分、多工具 Agent 编排与结构化 trace 已落地；持久化 `ingest`、多格式解析与真实政策/负例评测待补。
+> 目标：面向企业内部的高保真知识库平台（服务**股东披露查询**、**内部政策查找**与**内部透明平台**）；Go 负责服务协调与工具编排，Python 负责解析/检索/评测。
 
 ---
 
 ## 1. 设计目标
 
-1. **可溯源**：答案能回到文档、页码、行、原文片段；
-2. **可拒答**：没有证据时明确说“不够”，不硬答；
-3. **可评测**：检索、答案、引用、拒答、成本都可离线回归；
-4. **可服务化**：多文档、多请求、异步 ingest、trace、限流；
-5. **可迁移**：先复用旧年报项目的检索/评测，再逐步服务化。
+1. **可溯源（Citation Fidelity）**：答案能回到文档、页码/章节、行区间与原文片段（`anchor_text`）；
+2. **可拒答与抗冲突（Abstention & Conflict）**：无证据或定位不合法时前闸确定性拒答（不调模型）；多版本/多口径冲突显式标识 `conflicting_evidence`；
+3. **透明与边界治理（Transparency & Governance）**：通过 `category`、`visibility`（股东公开 vs 内部全员）、`lifecycle_status`（现行 `active` vs 已废止 `superseded`）隔离适用范围与时效；
+4. **小块定位 + 读页补全（Small Anchor + Read-Page Agent）**：报表维持小锚点页行切分、政策按章节条款切分，复杂上下文交给 Agent 主动 `read_page` 与 `calc` 工具；
+5. **可评测与可观测（Eval & Trace）**：检索、引用、拒答、token/耗时都可量化回归；
+6. **克制的平台演化（参考 WeKnora 收敛思路）**：Go 保留多服务协调边界并减少重复检验；存储演进优先单 PostgreSQL（业务态 + 页原文 + `pgvector`）而非重型多库集群。
 
 ---
 
@@ -53,14 +54,12 @@
                 └────────────────────────┘
 
 Ingest:
-  upload → object store → queue → ingest worker (Go)
-        → parser/OCR (Python) → chunks → metadata → index
+  upload → 幂等(sha256) → ingest worker (Go)
+        → parser/OCR (Python: PDF/DOCX/MD) → chunks (page_lines / section_clauses) → index
 
-Storage:
-  Postgres: documents / jobs / eval results / trace metadata
-  Object store: original files / page images
-  Redis: cache / locks / rate limit
-  Vector DB: Milvus / pgvector / OpenSearch
+Storage（收敛路线，参考 WeKnora）:
+  单 PostgreSQL: documents / jobs / pages / eval_results / traces + pgvector + 全文检索
+  Object store（按需）: 原始大文件 / 页面渲染图
 ```
 
 ---
@@ -86,21 +85,20 @@ Storage:
 
 ### Retrieval Service（Python 先复用）
 
-- 文档/块索引；
-- BM25 + dense + RRF；
-- metadata filter；
-- hit window（页标题 + 行号）；
-- 返回 `document_id/page/line/text/score/matched_terms`；
-- 第一版可以 FastAPI；后续热点可迁 Go。
+- 双模式切分：`page_lines`（报表/页行小锚点）与 `section_clauses`（政策/章程章节条款）；
+- BM25 + dense + RRF 四通路检索（`POST /search`）；
+- 原页/行区间读取（`POST /read`，供 Agent 读全表与前后条款）；
+- metadata filter（`company`/`year`/`doc_type`/`document_id` 与 `category`/`visibility`/`lifecycle_status`）；
+- hit window（页上下文）与 `anchor`（verbatim 引用原文）；
+- 第一版为 FastAPI；后续持久化后从 Postgres 加载/增量刷新。
 
 ### Agent Runtime（Go）
 
-- 工具注册表；
-- 单步/多步策略；
-- 工具超时、重试、取消；
-- `trace_id` / `step_id`；
-- max_steps、拒答、最终答案校验；
-- 不直接算财务数字，调用工具。
+- 无命中/无合法定位时前闸直接拒答，不调用模型；
+- 有界多步工具编排（`AGENT_MAX_STEPS` 默认 5）：`search_knowledge_base`、`read_page`、`calc`（确定性算术）；
+- 统一证据池与核验器：支持 `chunk_id` 与 `read:...` 引用、单位换算、中文年份折叠与 `calc` 舍入校验；
+- 结构化 `ask trace`（结局、回退原因、步骤、工具序列、耗时、token）；
+- 对外 `Answer` 契约先保持稳定，基于内部 trace 观察准确度与性能后再决定是否扩展元字段。
 
 ### Model Gateway（Go）
 

@@ -44,3 +44,30 @@ func TestAddr(t *testing.T) {
 		t.Fatalf("Addr(8080) = %q, want %q", got, want)
 	}
 }
+
+func TestEnvHelpers(t *testing.T) {
+	t.Setenv("TEST_STR", "  hello ")
+	if got := EnvOr("TEST_STR", "fallback"); got != "hello" {
+		t.Fatalf("EnvOr = %q", got)
+	}
+	if got := EnvOr("TEST_MISSING", "fallback"); got != "fallback" {
+		t.Fatalf("EnvOr missing = %q", got)
+	}
+
+	t.Setenv("TEST_BOOL", " True ")
+	if !EnvBool("TEST_BOOL") {
+		t.Fatal("EnvBool expected true")
+	}
+	if EnvBool("TEST_BOOL_UNSET") {
+		t.Fatal("EnvBool unset expected false")
+	}
+
+	t.Setenv("TEST_INT", "7")
+	if got := EnvPositiveInt("TEST_INT", 5); got != 7 {
+		t.Fatalf("EnvPositiveInt = %d", got)
+	}
+	t.Setenv("TEST_INT_BAD", "0")
+	if got := EnvPositiveInt("TEST_INT_BAD", 5); got != 5 {
+		t.Fatalf("EnvPositiveInt invalid = %d", got)
+	}
+}
