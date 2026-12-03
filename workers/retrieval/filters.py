@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .documents import DocumentMeta
+from core.retrieval.documents import DEFAULT_KNOWLEDGE_BASE, DocumentMeta
 
 FILTER_FIELDS = frozenset(
     {
         "document_id",
+        "knowledge_base_id",
         "company",
         "year",
         "doc_type",
@@ -45,10 +46,14 @@ def matches_filters(
         return True
     if "document_id" in filters and document_id != filters["document_id"]:
         return False
-    if set(filters) == {"document_id"}:
+    document = documents.get(document_id)
+    if "knowledge_base_id" in filters:
+        owner = document.knowledge_base_id if document else DEFAULT_KNOWLEDGE_BASE
+        if owner != filters["knowledge_base_id"]:
+            return False
+    if set(filters) <= {"document_id", "knowledge_base_id"}:
         return True
 
-    document = documents.get(document_id)
     if document is None:
         return False
     if "company" in filters and document.company.upper() != filters["company"].upper():

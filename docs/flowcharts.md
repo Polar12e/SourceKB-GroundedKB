@@ -1,6 +1,6 @@
 # GroundedKB 架构与流程图
 
-> 代码基线 `a276b40`（2026-11-19）。图用 Mermaid 编写，GitHub / VS Code 可直接渲染；每张图后面标了对应代码位置，方便被追问时对照。
+> 历史流程图基于 `a276b40`（2026-11-19）。当前在线拓扑与本地启动入口见 [架构文档](architecture.md)。
 > 想直接看图：打开 [docs/diagrams/](diagrams/)，先读 `README.md` 的三分钟路线；也可以双击 `index.html` 本地浏览。
 
 ---

@@ -1,6 +1,6 @@
-from workers.retrieval.chunking import Page
-from workers.retrieval.config import load_config
-from workers.retrieval.documents import DocumentMeta
+from core.retrieval.chunking import Page
+from core.retrieval.config import load_config
+from core.retrieval.documents import DocumentMeta
 from workers.retrieval.index import BM25Index
 from workers.retrieval.pipeline import build_channel
 

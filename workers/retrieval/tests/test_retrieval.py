@@ -2,16 +2,16 @@ from pathlib import Path
 
 import pytest
 
-from workers.retrieval.config import load_config
+from core.retrieval.config import load_config
 from workers.retrieval.profile import ConfiguredProfile
-from workers.retrieval.chunking import (
+from core.retrieval.chunking import (
     Page,
     chunk_page_spans,
     chunk_pages,
-    tokenize,
 )
-from workers.retrieval.corpus import load_pages_jsonl
-from workers.retrieval.documents import DocumentMeta
+from core.retrieval.corpus import load_pages_jsonl
+from core.retrieval.documents import DocumentMeta
+from core.text import tokenize
 from workers.retrieval.index import BM25Index
 from workers.retrieval.windows import window_for_lines
 
@@ -286,7 +286,7 @@ class TestChunkLevelHits:
 
 class TestProtectedSpansAndDomainRouting:
     def test_table_and_code_block_are_not_split_across_chunks(self) -> None:
-        from workers.retrieval.chunking import chunk_section_spans
+        from core.retrieval.chunking import chunk_section_spans
 
         text = "\n".join(
             [
@@ -310,7 +310,7 @@ class TestProtectedSpansAndDomainRouting:
         assert "print(limit)" in code_chunk and code_chunk.endswith("```")
 
     def test_policy_domain_profile_avoids_finance_bonus(self) -> None:
-        from workers.retrieval.config import load_config
+        from core.retrieval.config import load_config
         from workers.retrieval.pipeline import build_channel
 
         config = load_config()

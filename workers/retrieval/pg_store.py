@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 
 import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector
 
-from .chunking import Page
-from .documents import DocumentMeta
+from core.retrieval.chunking import Chunk, Page
+from core.retrieval.documents import DocumentMeta
 
 
 def ping_postgres(dsn: str) -> None:
@@ -19,19 +20,23 @@ def ping_postgres(dsn: str) -> None:
             cur.fetchone()
 
 
-def load_from_postgres(dsn: str) -> tuple[list[Page], dict[str, DocumentMeta]]:
+def load_from_postgres(
+    dsn: str, *, connection: psycopg.Connection | None = None,
+) -> tuple[list[Page], dict[str, DocumentMeta]]:
     """Load all ready documents and pages from PostgreSQL."""
 
     documents: dict[str, DocumentMeta] = {}
     pages: list[Page] = []
 
-    with psycopg.connect(dsn, connect_timeout=5) as conn:
+    with (nullcontext(connection) if connection is not None else psycopg.connect(dsn, connect_timeout=5)) as conn:
+        if connection is None:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT document_id, company, year, doc_type, title,
                        category, visibility, lifecycle_status, effective_date,
-                       source_url
+                       source_url, knowledge_base_id
                 FROM documents
                 WHERE status = 'ready'
                 ORDER BY document_id
@@ -51,6 +56,7 @@ def load_from_postgres(dsn: str) -> tuple[list[Page], dict[str, DocumentMeta]]:
                     lifecycle_status=str(row[7] or ""),
                     effective_date=str(row[8] or ""),
                     source_url=str(row[9] or ""),
+                    knowledge_base_id=row[10],
                 )
 
             cur.execute(
@@ -66,6 +72,25 @@ def load_from_postgres(dsn: str) -> tuple[list[Page], dict[str, DocumentMeta]]:
                 pages.append(Page(document_id=str(doc_id), page=int(page_no), text=str(text)))
 
     return pages, documents
+
+
+def load_ready_chunks(conn: psycopg.Connection) -> list[Chunk]:
+    return [
+        Chunk(
+            chunk_id=chunk_id, document_id=document_id, page=page, index=index,
+            text=text, line_start=start, line_end=end, section=section or None,
+            index_text=index_text or text,
+        )
+        for chunk_id, document_id, page, index, text, start, end, section, index_text
+        in conn.execute("""
+            SELECT c.chunk_id, c.document_id, c.page, c.chunk_index, c.text,
+                   c.line_start, c.line_end, c.section, c.index_text
+            FROM document_chunks c
+            JOIN documents d USING (document_id)
+            WHERE d.status = 'ready'
+            ORDER BY c.document_id, c.page, c.chunk_index
+        """)
+    ]
 
 
 def store_chunk_vectors(

@@ -12,6 +12,8 @@
 
 当前 10 份文档：美的 2024、腾讯 2025/2025H1/2026H1、中芯国际 2023/2024/2025、小米 2025/2025H1/2026H1。
 
+离线清单可用 `knowledge_base_id` 指定文档归属，省略时使用 `default`。导入 PostgreSQL 时，另一个知识库已使用的文档 ID 会使本次导入失败。
+
 > 小米 3 份已完成 OCR（415/127/127 页），并合入 `pages.jsonl`；manifest 标记 `text_quality=ocr`。原低质量输出备份在 `private/corpus/pre-ocr/`，不提交。
 
 ## 重建

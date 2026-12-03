@@ -5,8 +5,9 @@ info:
   description: |
     M0 contract draft for the GroundedKB gateway, agent and retrieval services.
 
-    The contract is intentionally small: health, document upload, search and ask.
-    Retrieval internals and the agent tool protocol are added after v0 review.
+    In scoped deployments, supply a bearer token for all document, search and ask requests.
+    The server resolves the token to a knowledge base and checks document ownership.
+    Local deployments without token configuration allow anonymous access to the default knowledge base.
   contact:
     name: GroundedKB
 servers:
@@ -14,6 +15,9 @@ servers:
     description: Gateway
   - url: http://localhost:8081
     description: Retrieval service
+security:
+  - KnowledgeBaseBearer: []
+  - {}
 tags:
   - name: system
     description: Liveness and readiness
@@ -29,6 +33,7 @@ paths:
       tags: [system]
       operationId: getHealth
       summary: Liveness check
+      security: []
       responses:
         '200':
           description: Service is healthy
@@ -55,6 +60,8 @@ paths:
                     type: array
                     items:
                       $ref: './schemas/document.schema.json'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       tags: [documents]
       operationId: createDocument
@@ -73,6 +80,10 @@ paths:
                   format: binary
                 document_id:
                   type: string
+                knowledge_base_id:
+                  type: string
+                  description: Optional assertion of the knowledge base assigned by the server.
+                  pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
                 title:
                   type: string
                   minLength: 1
@@ -103,6 +114,16 @@ paths:
                 $ref: './schemas/document.schema.json'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Document ID unavailable
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/error.schema.json'
   /documents/{document_id}:
     get:
       tags: [documents]
@@ -121,8 +142,10 @@ paths:
             application/json:
               schema:
                 $ref: './schemas/document.schema.json'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/NotFound'
   /documents/{document_id}/file:
     get:
       tags: [documents]
@@ -139,8 +162,10 @@ paths:
           description: Original document file
         '302':
           description: Redirect to external source_url
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/NotFound'
   /documents/{document_id}/view:
     get:
       tags: [documents]
@@ -170,8 +195,10 @@ paths:
       responses:
         '200':
           description: HTML viewer for cited document page
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/NotFound'
   /search:
     post:
       tags: [retrieval]
@@ -192,6 +219,10 @@ paths:
                 $ref: './schemas/search-response.schema.json'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /ask:
     post:
       tags: [agent]
@@ -212,6 +243,7 @@ paths:
                   maxLength: 2000
                 filters:
                   type: object
+                  description: Narrows the server-assigned knowledge base. A different knowledge_base_id is forbidden.
                   additionalProperties:
                     type: string
                 top_k:
@@ -228,10 +260,37 @@ paths:
                 $ref: './schemas/answer.schema.json'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 components:
+  securitySchemes:
+    KnowledgeBaseBearer:
+      type: http
+      scheme: bearer
+      description: Opaque knowledge base token issued by the deployment administrator.
   responses:
     BadRequest:
       description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: './schemas/error.schema.json'
+    Unauthorized:
+      description: Missing or invalid knowledge base token
+      content:
+        application/json:
+          schema:
+            $ref: './schemas/error.schema.json'
+    Forbidden:
+      description: Knowledge base grant does not allow the requested scope or action
+      content:
+        application/json:
+          schema:
+            $ref: './schemas/error.schema.json'
+    NotFound:
+      description: Resource unavailable in the caller's knowledge base
       content:
         application/json:
           schema:

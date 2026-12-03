@@ -37,7 +37,7 @@ help:
 	@echo "    make build      build service binaries into bin/"
 	@echo "    make run-gateway / run-ingest / run-agent / run-model-gateway"
 	@echo "    make run-local  start retrieval + agent + gateway"
-	@echo "    make test-system  run black-box system tests on fixtures"
+	@echo "    make test-system  test the local stack on fixtures"
 	@echo "  Python:"
 	@echo "    make py-install install Python dev dependencies into .venv/"
 	@echo "    make py-test    run retrieval worker tests"
@@ -46,11 +46,12 @@ help:
 	@echo "    make eval-ab    A/B bm25/expanded/dense/hybrid"
 	@echo "    make eval-crossdoc  cross-document A/B with per-company groups"
 	@echo "    make eval-ask   run end-to-end /ask enterprise KB & abstention eval"
+	@echo "    make eval-ask-v2  run the 18-case enterprise KB v2 answer eval"
 	@echo "    make py-run-retrieval"
 	@echo "  Combined:"
 	@echo "    make test-all   go test + py-test + contracts"
 	@echo "    make check-all  go vet + test-all + compose-config"
-	@echo "    make compose-config  validate deploy/compose.yaml"
+	@echo "    make compose-config  validate both Compose configurations"
 	@echo "  Cleanup:"
 	@echo "    make clean      remove bin/"
 
@@ -96,10 +97,10 @@ run-model-gateway:
 	$(GO) run ./services/model-gateway/cmd/model-gateway
 
 run-local:
-	./scripts/run_local.sh
+	PYTHON="$(PYTHON)" ./scripts/run_local.sh
 
 test-system:
-	./scripts/run_system_tests.sh
+	PYTHON="$(PYTHON)" ./scripts/run_system_tests.sh
 
 py-install:
 	python3 -m venv $(VENV)
@@ -136,7 +137,8 @@ py-run-retrieval:
 	$(PYTHON) -m uvicorn workers.retrieval.app:app --host 0.0.0.0 --port 8081
 
 compose-config:
-	docker compose -f deploy/compose.yaml config >/dev/null
+	docker compose -f deploy/compose.yaml config --quiet
+	docker compose -f deploy/compose.yaml -f deploy/compose.semantic.yaml config --quiet
 	@echo "compose config OK"
 
 test-all: test py-test contracts

@@ -17,6 +17,16 @@ rrf:
   k: 60
   depth: 60
 
+pgvector:
+  model: multilingual-e5-small
+  model_revision: 614241f622f53c4eeff9890bdc4f31cfecc418b3-qint8
+  dim: 384
+  min_similarity: 0.78
+  semantic_only_similarity: 0.87
+  dense_weight: 0.15
+  rrf_k: 10
+  rerank_weight: 0.25
+
 profiles:
   finance:
     mode: builtin

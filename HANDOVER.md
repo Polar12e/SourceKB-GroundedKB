@@ -1,17 +1,19 @@
 # GroundedKB 新项目交接文档
 
+> 本文保留原项目交接与迁移背景。当前入口、代码职责和验收结果见 [README](README.md)、[架构文档](docs/architecture.md) 与 [结算报告](docs/milestone-settlement-2026-12.md)。
+
 > 项目名：高保真知识库（GroundedKB）
 > 定位：面向企业内部的知识库平台，服务股东披露查询、内部政策查找与内部透明平台
 > 技术栈：Go（协调编排与多工具 Agent）+ Python（解析、检索与评测）
-> 状态：**M2 在线闭环已落地并完成短期结算（详见 [docs/milestone-settlement-2026-12.md](docs/milestone-settlement-2026-12.md)）：Go/Python 7 容器全栈在线、Postgres/pgvector 单库入库、格式清洗与原点锚、可点击引用链接、以及 `enterprise_kb_v1` (13/13 LLM) 与 `enterprise_kb_v2` (17/18 LLM) 评测完成；后续重点为真 Embedding+pgvector 检索、DOCX 解析与 Web UI**
+> 当前状态：M2 在线闭环与 P1.1 语义检索已完成验收。引用校验改进后的 v2 复测为 LLM 18/18、抽取式 17/18。知识库令牌隔离已通过独立双库测试，现有 Compose 实例尚未切换。 [部署与迁移说明](deploy/README.md#知识库访问范围)
 > 创建日期：2026-11-18
 > 更新日期：2026-12-03
 
 ---
 
-## 1. 交接摘要
+## 1. 项目初始化交接摘要
 
-当前目录是 GroundedKB 的新项目起点，Go 骨架、Python retrieval 服务与 10 文档本地语料可运行，但还不是完整系统。
+以下记录项目初始化时的交接状态。当时可运行的范围包括 Go 骨架、Python Retrieval 和 10 份文档的本地语料。
 
 已完成：
 
@@ -71,7 +73,7 @@
 1. **Citation fidelity**：答案能定位到文档、页码/章节、行区间、原文片段；
 2. **Answer faithfulness**：事实来自原文或确定性计算工具（`calc`），不编造不心算；
 3. **Abstention & Conflict fidelity**：没有证据时明确拒答；多版本/多口径冲突显式提示（`conflicting_evidence`）；
-4. **Governance & Transparency**：通过 `category`、`visibility`、`lifecycle_status` 隔离股东公开口径与内部制度、区分现行有效与已废止版本；
+4. **Governance & Transparency**：服务端按知识库约束访问，库内通过 `category`、`visibility`、`lifecycle_status` 筛选资料和版本；
 5. **Traceability & Retrieval quality**：多通路检索、小块定位 + `read_page` 读页、工具序列与成本/延迟完整可观测。
 
 ### 非目标

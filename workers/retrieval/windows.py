@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .chunking import page_lines
+from core.text import page_lines
 
 WINDOW_RADIUS = 2
 WINDOW_MAX_CHARS = 900

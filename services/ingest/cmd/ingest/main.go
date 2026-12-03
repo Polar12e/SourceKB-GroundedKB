@@ -11,6 +11,7 @@ import (
 
 	"grounded-kb.local/internal/ingest"
 	"grounded-kb.local/internal/platform/config"
+	"grounded-kb.local/internal/platform/kbscope"
 	"grounded-kb.local/internal/platform/service"
 	"grounded-kb.local/internal/store"
 )
@@ -21,6 +22,11 @@ func main() {
 	retrievalURL := config.EnvOr("RETRIEVAL_URL", "http://127.0.0.1:8081")
 	uploadDir := config.EnvOr("INGEST_UPLOAD_DIR", filepath.Join(os.TempDir(), "grounded-kb-uploads"))
 	dataDir := config.EnvOr("INGEST_READONLY_DATA_DIR", "/data/private/pdfs")
+	policy, err := kbscope.Load()
+	if err != nil {
+		slog.Error("invalid knowledge base access policy", "error", err)
+		os.Exit(1)
+	}
 
 	var pgStore *store.Store
 	var handler *ingest.Handler
@@ -52,7 +58,11 @@ func main() {
 			ingest.UnconfiguredHandler(mux)
 			return nil
 		}
-		handler.RegisterRoutes(mux)
+		documents := http.NewServeMux()
+		handler.RegisterRoutes(documents)
+		mux.Handle("GET /readyz", documents)
+		mux.Handle("/documents", policy.Protect(documents))
+		mux.Handle("/documents/", policy.Protect(documents))
 		go handler.StartWorker(workerCtx)
 		return nil
 	}); err != nil {

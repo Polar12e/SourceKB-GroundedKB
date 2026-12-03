@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from workers.retrieval.config import DEFAULT_CONFIG, ROOT, load_config
+from core.retrieval.config import DEFAULT_CONFIG, ROOT, load_config
 
 
 def sha256_file(path: Path) -> str:

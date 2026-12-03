@@ -11,14 +11,19 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"grounded-kb.local/internal/platform/kbscope"
 )
 
 //go:embed schema.sql
 var schemaSQL string
 
+var ErrDocumentIDUnavailable = errors.New("document ID is unavailable")
+
 // Document mirrors contracts/schemas/document.schema.json plus enterprise governance fields.
 type Document struct {
 	DocumentID      string `json:"document_id"`
+	KnowledgeBaseID string `json:"knowledge_base_id,omitempty"`
 	Source          string `json:"source"`
 	Title           string `json:"title"`
 	Company         string `json:"company,omitempty"`
@@ -126,10 +131,11 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
 
-func scanDocument(scanner interface{ Scan(dest ...any) error }) (Document, error) {
+func scanDocument(scanner interface{ Scan(dest ...any) error }, extra ...any) (Document, error) {
 	var doc Document
-	err := scanner.Scan(
+	dest := []any{
 		&doc.DocumentID,
+		&doc.KnowledgeBaseID,
 		&doc.Source,
 		&doc.Title,
 		&doc.Company,
@@ -143,20 +149,22 @@ func scanDocument(scanner interface{ Scan(dest ...any) error }) (Document, error
 		&doc.SHA256,
 		&doc.PageCount,
 		&doc.Status,
-	)
+	}
+	err := scanner.Scan(append(dest, extra...)...)
 	return doc, err
 }
 
 const documentSelectCols = `
-	document_id, source, title, company, year, doc_type,
+	document_id, knowledge_base_id, source, title, company, year, doc_type,
 	category, visibility, lifecycle_status, effective_date,
 	source_url, sha256, page_count, status`
 
 func (s *Store) FindDocumentBySHA256(ctx context.Context, sha256 string) (*Document, bool, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT`+documentSelectCols+` FROM documents WHERE sha256 = $1 AND status <> 'failed' ORDER BY created_at DESC LIMIT 1`,
-		sha256,
+		`SELECT`+documentSelectCols+` FROM documents WHERE sha256 = $1 AND knowledge_base_id = $2 AND status <> 'failed'
+		 ORDER BY created_at DESC LIMIT 1`,
+		sha256, kbscope.FromContext(ctx).KnowledgeBaseID,
 	)
 	doc, err := scanDocument(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -171,8 +179,8 @@ func (s *Store) FindDocumentBySHA256(ctx context.Context, sha256 string) (*Docum
 func (s *Store) GetDocument(ctx context.Context, documentID string) (*Document, bool, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT`+documentSelectCols+` FROM documents WHERE document_id = $1`,
-		documentID,
+		`SELECT`+documentSelectCols+` FROM documents WHERE document_id = $1 AND knowledge_base_id = $2`,
+		documentID, kbscope.FromContext(ctx).KnowledgeBaseID,
 	)
 	doc, err := scanDocument(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -187,28 +195,11 @@ func (s *Store) GetDocument(ctx context.Context, documentID string) (*Document, 
 func (s *Store) GetDocumentFile(ctx context.Context, documentID string) (*Document, string, bool, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT`+documentSelectCols+`, source_file FROM documents WHERE document_id = $1`,
-		documentID,
+		`SELECT`+documentSelectCols+`, source_file FROM documents WHERE document_id = $1 AND knowledge_base_id = $2`,
+		documentID, kbscope.FromContext(ctx).KnowledgeBaseID,
 	)
-	var doc Document
 	var sourceFile string
-	err := row.Scan(
-		&doc.DocumentID,
-		&doc.Source,
-		&doc.Title,
-		&doc.Company,
-		&doc.Year,
-		&doc.DocType,
-		&doc.Category,
-		&doc.Visibility,
-		&doc.LifecycleStatus,
-		&doc.EffectiveDate,
-		&doc.SourceURL,
-		&doc.SHA256,
-		&doc.PageCount,
-		&doc.Status,
-		&sourceFile,
-	)
+	doc, err := scanDocument(row, &sourceFile)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", false, nil
 	}
@@ -221,8 +212,10 @@ func (s *Store) GetDocumentFile(ctx context.Context, documentID string) (*Docume
 func (s *Store) GetDocumentPage(ctx context.Context, documentID string, page int) (*PageRecord, bool, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT page, text, source_anchors FROM document_pages WHERE document_id = $1 AND page = $2`,
-		documentID, page,
+		`SELECT p.page, p.text, p.source_anchors FROM document_pages p
+		 JOIN documents d USING (document_id)
+		 WHERE p.document_id = $1 AND p.page = $2 AND d.knowledge_base_id = $3`,
+		documentID, page, kbscope.FromContext(ctx).KnowledgeBaseID,
 	)
 	var rec PageRecord
 	var rawAnchors []byte
@@ -242,7 +235,8 @@ func (s *Store) GetDocumentPage(ctx context.Context, documentID string, page int
 func (s *Store) ListDocuments(ctx context.Context) ([]Document, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT`+documentSelectCols+` FROM documents ORDER BY created_at DESC, document_id ASC`,
+		`SELECT`+documentSelectCols+` FROM documents WHERE knowledge_base_id = $1 ORDER BY created_at DESC, document_id ASC`,
+		kbscope.FromContext(ctx).KnowledgeBaseID,
 	)
 	if err != nil {
 		return nil, err
@@ -267,13 +261,13 @@ func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFi
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	_, err = tx.ExecContext(
+	result, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO documents (
 			document_id, source, title, company, year, doc_type,
 			category, visibility, lifecycle_status, effective_date,
-			source_file, source_url, sha256, page_count, status
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			source_file, source_url, sha256, page_count, status, knowledge_base_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (document_id) DO UPDATE SET
 			source = EXCLUDED.source,
 			title = EXCLUDED.title,
@@ -290,13 +284,21 @@ func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFi
 			page_count = EXCLUDED.page_count,
 			status = EXCLUDED.status,
 			error_message = '',
-			updated_at = now()`,
+			updated_at = now()
+		WHERE documents.knowledge_base_id = EXCLUDED.knowledge_base_id`,
 		doc.DocumentID, doc.Source, doc.Title, doc.Company, doc.Year, doc.DocType,
 		doc.Category, doc.Visibility, doc.LifecycleStatus, doc.EffectiveDate,
-		sourceFile, doc.SourceURL, doc.SHA256, doc.PageCount, doc.Status,
+		sourceFile, doc.SourceURL, doc.SHA256, doc.PageCount, doc.Status, kbscope.FromContext(ctx).KnowledgeBaseID,
 	)
 	if err != nil {
 		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrDocumentIDUnavailable
 	}
 
 	_, err = tx.ExecContext(
@@ -317,6 +319,9 @@ func (s *Store) UpdateJobStatus(ctx context.Context, jobID, documentID, status, 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := lockJobDocument(ctx, tx, jobID, documentID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE documents SET status = $2, error_message = $3, updated_at = now() WHERE document_id = $1`,
@@ -341,6 +346,9 @@ func (s *Store) CompleteIngest(ctx context.Context, jobID, documentID string, pa
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := lockJobDocument(ctx, tx, jobID, documentID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM document_chunks WHERE document_id = $1`, documentID); err != nil {
 		return err
 	}
@@ -399,6 +407,15 @@ func (s *Store) CompleteIngest(ctx context.Context, jobID, documentID string, pa
 		return err
 	}
 	return tx.Commit()
+}
+
+func lockJobDocument(ctx context.Context, tx *sql.Tx, jobID, documentID string) error {
+	var document string
+	return tx.QueryRowContext(ctx, `
+		SELECT d.document_id FROM documents d
+		JOIN ingest_jobs j ON j.document_id = d.document_id
+		WHERE j.job_id = $1 AND d.document_id = $2 AND d.knowledge_base_id = $3
+		FOR UPDATE OF d`, jobID, documentID, kbscope.FromContext(ctx).KnowledgeBaseID).Scan(&document)
 }
 
 func (s *Store) RecordAgentTrace(ctx context.Context, trace AgentTrace) error {

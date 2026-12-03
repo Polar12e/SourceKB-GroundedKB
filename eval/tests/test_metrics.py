@@ -50,6 +50,13 @@ def test_miss() -> None:
     assert metrics.rank is None
 
 
+def test_ndcg_uses_evidence_beyond_top_k() -> None:
+    metrics = evaluate_case([hit("doc", page) for page in (5, 6, 7, 8, 1)], CASE, top_k=4)
+
+    assert metrics.chunk_hit_at_k == 0.0
+    assert 0.0 < metrics.ndcg_at_10 < 1.0
+
+
 def test_acceptable_evidence_counts_as_hit_but_not_canonical_recall() -> None:
     case = dict(CASE)
     case["acceptable_evidence"] = [

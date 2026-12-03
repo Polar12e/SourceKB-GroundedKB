@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from core.retrieval.chunking import Chunk, Page
+from core.retrieval.config import load_config
+from core.retrieval.documents import DocumentMeta
 from workers.embedding.embedding import (
     EmbeddingCache,
     Embedder,
@@ -12,10 +15,7 @@ from workers.embedding.embedding import (
     OpenAICompatibleEmbedder,
 )
 
-from .chunking import Page
-from .config import load_config
 from .dense import DenseIndex
-from .documents import DocumentMeta
 from .fusion import HybridIndex
 from .index import BM25Index
 from .profile import profile_from_config
@@ -36,9 +36,9 @@ def create_embedder(settings: Mapping) -> Embedder:
         return LsaEmbedder(dim=int(settings.get("dim") or 192))
 
     if provider == "openai":
-        api_key_env = str(settings.get("api_key_env") or "OPENAI_API_KEY")
-        api_key = os.getenv(api_key_env)
-        if not api_key:
+        api_key_env = settings.get("api_key_env", "OPENAI_API_KEY")
+        api_key = os.getenv(str(api_key_env)) if api_key_env else None
+        if api_key_env and not api_key:
             raise ValueError(
                 f"missing embedding API key: set {api_key_env} in the environment"
             )
@@ -62,6 +62,7 @@ def build_channel(
     config: Mapping,
     *,
     cache: EmbeddingCache | None = None,
+    stored_chunks: list[Chunk] | None = None,
 ):
     """Instantiate one channel by name.
 
@@ -104,6 +105,19 @@ def build_channel(
             str(domain_key).lower(): profile_from_config(config, str(prof_name))
             for domain_key, prof_name in raw_domain_profiles.items()
         }
+        if stored_chunks is not None:
+            lexical_settings = {
+                key: value for key, value in common.items()
+                if key not in {"size", "overlap", "chunk_strategy"}
+            }
+            return BM25Index(
+                stored_chunks,
+                {(page.document_id, page.page): page.text for page in pages},
+                profile=profile,
+                domain_profiles=domain_profiles,
+                channel_name="expanded",
+                **lexical_settings,
+            )
         return BM25Index.from_pages(
             pages,
             profile=profile,

@@ -3,7 +3,7 @@ import copy
 import pytest
 import yaml
 
-from workers.retrieval.config import DEFAULT_CONFIG, load_config
+from core.retrieval.config import DEFAULT_CONFIG, load_config
 
 
 def raw_config() -> dict:

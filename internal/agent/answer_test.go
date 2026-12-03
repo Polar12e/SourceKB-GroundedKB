@@ -2,14 +2,17 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
+	"grounded-kb.local/internal/platform/kbscope"
 	"grounded-kb.local/internal/store"
 )
 
@@ -451,8 +454,24 @@ func TestHandlerSetsRequestIDOnErrorsAndUnwrapsRetrievalMessage(t *testing.T) {
 	}
 }
 
+func agentTestScope(t *testing.T) (kbscope.Policy, string) {
+	t.Helper()
+	token := strings.Repeat("a", 43)
+	policy, err := kbscope.Parse(fmt.Sprintf(`{"%x":{"knowledge_base_id":"policy"}}`, sha256.Sum256([]byte(token))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy, "Bearer " + token
+}
+
 func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
+	policy, bearer := agentTestScope(t)
 	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != bearer {
+			t.Error("retrieval did not receive the caller's bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		switch r.URL.Path {
 		case "/search":
 			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"policy:p2:c0","document_id":"policy","text":"window","anchor_text":"第二条 差旅费用需事前审批。","locator":{"page":2,"line_start":2,"line_end":3},"anchor":{"line_start":2,"line_end":2},"channels":["expanded"],"score":2.5,"matched_terms":["差旅"]}]}`))
@@ -466,6 +485,9 @@ func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
 
 	step := 0
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("model received the knowledge base credential")
+		}
 		step++
 		var req chatRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -491,8 +513,9 @@ func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"紧急出差能否事后补办审批？"}`))
+	request.Header.Set("Authorization", bearer)
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
+	policy.Protect(handler).ServeHTTP(response, request)
 
 	var body answer
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
@@ -503,6 +526,42 @@ func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
 	}
 	if len(body.Citations) != 1 || body.Citations[0].LineStart != 1 || body.Citations[0].LineEnd != 3 {
 		t.Fatalf("citations = %+v", body.Citations)
+	}
+}
+
+func TestToolCallsKeepRequestDocumentScope(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search" {
+			t.Errorf("unexpected retrieval call: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var body askRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if body.Filters["visibility"] != "public_shareholder" || body.Filters["category"] != "governance" {
+			t.Errorf("tool search filters = %v", body.Filters)
+		}
+		_, _ = w.Write([]byte(`{"hits":[]}`))
+	}))
+	defer retrieval.Close()
+
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filters := map[string]string{"visibility": "public_shareholder"}
+	pool := newEvidencePool(nil)
+	result := handler.executeTool(t.Context(), "scope-test", "search_knowledge_base",
+		`{"query":"policy","filters":{"visibility":"internal","category":"governance"}}`, pool, filters)
+	if result != `{"hits":[]}` {
+		t.Fatalf("tool search result = %s", result)
+	}
+	result = handler.executeTool(t.Context(), "scope-test", "read_page",
+		`{"document_id":"unseen","page":1}`, pool, filters)
+	if !strings.Contains(result, "within the request filters") {
+		t.Fatalf("tool read result = %s", result)
 	}
 }
 
@@ -541,8 +600,14 @@ func TestLLMAgentUsesCalcToolAndAcceptsRoundedResult(t *testing.T) {
 }
 
 func TestLLMAgentSupportsFollowUpSearchAndConflictingEvidence(t *testing.T) {
+	policy, bearer := agentTestScope(t)
 	searchCount := 0
-	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != bearer {
+			t.Error("retrieval did not receive the caller's bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		searchCount++
 		if searchCount == 1 {
 			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"p2023:p1:c0","document_id":"p2023","text":"w","anchor_text":"2023版规定住宿上限400元","locator":{"page":1,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.0,"matched_terms":["住宿"]}]}`))
@@ -568,8 +633,9 @@ func TestLLMAgentSupportsFollowUpSearchAndConflictingEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"住宿标准是多少？"}`))
+	request.Header.Set("Authorization", bearer)
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
+	policy.Protect(handler).ServeHTTP(response, request)
 
 	var body answer
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {

@@ -5,10 +5,10 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-from workers.retrieval.config import load_config
+from core.retrieval.config import load_config
 from workers.retrieval.profile import ConfiguredProfile
 from workers.retrieval.app import create_app
-from workers.retrieval.corpus import load_pages_jsonl
+from core.retrieval.corpus import load_pages_jsonl
 from workers.retrieval.index import BM25Index
 
 ROOT = Path(__file__).resolve().parents[3]

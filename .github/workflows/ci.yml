@@ -50,5 +50,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose file
-        run: docker compose -f deploy/compose.yaml config >/dev/null
+      - name: Validate Compose configurations
+        run: make compose-config

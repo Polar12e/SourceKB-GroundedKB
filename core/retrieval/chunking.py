@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-from core.text import normalize, page_lines, tokenize
+from core.text import page_lines
 
 from .documents import DocumentMeta
 

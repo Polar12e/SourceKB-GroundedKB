@@ -9,6 +9,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-grounded_kb}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ../internal/store/schema.sql:/docker-entrypoint-initdb.d/001-groundedkb.sql:ro
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
@@ -25,7 +26,7 @@ services:
   parser:
     build:
       context: ..
-      dockerfile: workers/retrieval/Dockerfile
+      dockerfile: deploy/docker/python-workers.Dockerfile
     command:
       [
         "python",
@@ -55,9 +56,10 @@ services:
   retrieval:
     build:
       context: ..
-      dockerfile: workers/retrieval/Dockerfile
+      dockerfile: deploy/docker/python-workers.Dockerfile
     environment:
       RETRIEVAL_PORT: "8081"
+      KB_ACCESS_TOKENS: ${KB_ACCESS_TOKENS:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-grounded}:${POSTGRES_PASSWORD:-grounded}@postgres:5432/${POSTGRES_DB:-grounded_kb}?sslmode=disable
       RETRIEVAL_CORPUS: /data/private/corpus/pages.jsonl
       RETRIEVAL_MANIFEST: /data/manifests/documents.json
@@ -89,6 +91,7 @@ services:
         SERVICE: ingest
     environment:
       INGEST_PORT: "8082"
+      KB_ACCESS_TOKENS: ${KB_ACCESS_TOKENS:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-grounded}:${POSTGRES_PASSWORD:-grounded}@postgres:5432/${POSTGRES_DB:-grounded_kb}?sslmode=disable
       PARSER_URL: http://parser:8085
       RETRIEVAL_URL: http://retrieval:8081
@@ -121,6 +124,7 @@ services:
         SERVICE: gateway
     environment:
       GATEWAY_PORT: "8080"
+      KB_ACCESS_TOKENS: ${KB_ACCESS_TOKENS:-}
       RETRIEVAL_URL: http://retrieval:8081
       INGEST_URL: http://ingest:8082
       AGENT_URL: http://agent:8083
@@ -148,6 +152,7 @@ services:
         SERVICE: agent
     environment:
       AGENT_PORT: "8083"
+      KB_ACCESS_TOKENS: ${KB_ACCESS_TOKENS:-}
       DATABASE_URL: postgres://${POSTGRES_USER:-grounded}:${POSTGRES_PASSWORD:-grounded}@postgres:5432/${POSTGRES_DB:-grounded_kb}?sslmode=disable
       RETRIEVAL_URL: http://retrieval:8081
       MODEL_GATEWAY_URL: http://model-gateway:8084

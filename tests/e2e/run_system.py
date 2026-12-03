@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import time
@@ -13,19 +12,19 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.local_stack import SYSTEM_PORT_OFFSET, local_ports, local_url  # noqa: E402
+
 DEFAULT_CASES = Path(__file__).parent / "cases.json"
-DEFAULT_REPORT = Path(__file__).parent / "report.md"
-PORTS = {
-    "gateway": int(os.getenv("E2E_GATEWAY_PORT", "18080")),
-    "retrieval": int(os.getenv("E2E_RETRIEVAL_PORT", "18081")),
-    "agent": int(os.getenv("E2E_AGENT_PORT", "18083")),
-    "model-gateway": int(os.getenv("E2E_MODEL_GATEWAY_PORT", "18084")),
-}
+DEFAULT_REPORT = ROOT / "eval-results" / "system.md"
+PORTS = local_ports(SYSTEM_PORT_OFFSET, prefix="E2E_")
 LINE_PREFIX = re.compile(r"^\s*\d+\s*:")
 
 
 def request(case: dict) -> tuple[int, dict | None, str]:
-    url = f"http://127.0.0.1:{PORTS[case['service']]}{case['path']}"
+    url = local_url(PORTS[case["service"]]) + case["path"]
     body = json.dumps(case.get("body"), ensure_ascii=False).encode() if "body" in case else None
     req = urllib.request.Request(url, data=body, method=case.get("method", "GET"))
     if body is not None:

@@ -22,8 +22,11 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS source_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS knowledge_base_id TEXT NOT NULL DEFAULT 'default'
+    CHECK (knowledge_base_id ~ '^[a-z0-9][a-z0-9_-]{0,62}$');
 
 CREATE INDEX IF NOT EXISTS idx_documents_sha256 ON documents (sha256);
+CREATE INDEX IF NOT EXISTS idx_documents_scope_sha ON documents (knowledge_base_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_documents_filters ON documents (category, visibility, lifecycle_status);
 
 CREATE TABLE IF NOT EXISTS document_pages (

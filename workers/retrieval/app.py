@@ -7,6 +7,7 @@ without a corpus the API returns an empty result set rather than fake hits.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import uuid
@@ -17,13 +18,18 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from psycopg import Error as PostgresError
 
+from core.retrieval.config import PGVECTOR_CHANNELS, load_config
+from core.retrieval.corpus import load_pages_jsonl
+from core.retrieval.documents import load_documents_manifest
 from core.text import page_lines
+from workers.embedding.embedding import EmbeddingError
 
-from .config import load_config
-from .corpus import load_pages_jsonl
-from .documents import load_documents_manifest
+from .access import AccessPolicy
 from .pipeline import build_channel
+
+log = logging.getLogger(__name__)
 
 
 class Health(BaseModel):
@@ -108,6 +114,13 @@ def _default_index():
     channel = os.getenv("RETRIEVAL_CHANNEL") or str(config["default_channel"])
 
     dsn = os.getenv("DATABASE_URL", "").strip()
+    if channel in PGVECTOR_CHANNELS:
+        if not dsn:
+            raise ValueError(f"{channel} requires DATABASE_URL")
+        from .pg_vector import PgVectorSearch
+
+        return PgVectorSearch(channel, dsn, config)
+
     if dsn:
         from .pg_store import load_from_postgres
 
@@ -130,11 +143,13 @@ def _default_index():
 def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAPI:
     """Build the app; tests inject an index, production reads the environment."""
 
+    policy = AccessPolicy()
     index_loader = loader or _default_index
     active = index if index is not None else index_loader()
     application = FastAPI(title="GroundedKB Retrieval", version="0.1.0")
     application.state.index = active
     application.state.lock = threading.RLock()
+    reload_lock = threading.Lock()
 
     @application.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -142,13 +157,18 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        if request.url.path in {"/search", "/read", "/reload"}:
+            response.headers["Cache-Control"] = "private, no-store"
         return response
 
     @application.exception_handler(HTTPException)
     async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
-        code = "not_found" if exc.status_code == 404 else "invalid_request"
+        code = {
+            401: "unauthorized", 403: "knowledge_base_forbidden", 404: "not_found", 503: "unavailable",
+        }.get(exc.status_code, "invalid_request")
         return JSONResponse(
             status_code=exc.status_code,
+            headers=exc.headers,
             content={
                 "error": {
                     "code": code,
@@ -186,23 +206,37 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
             try:
                 ping_postgres(dsn)
             except Exception as exc:
-                raise HTTPException(status_code=503, detail=f"postgres unavailable: {exc}") from exc
+                log.exception("PostgreSQL readiness check failed")
+                raise HTTPException(status_code=503, detail="postgres unavailable") from exc
         with application.state.lock:
             current = application.state.index
-            docs_count, pages_count = _index_counts(current)
+        status = current.retrieval_status() if hasattr(current, "retrieval_status") else {}
+        if policy.grants:
+            status.pop("chunks", None)
+            return {"status": "ready", "service": "retrieval", **status}
+        docs_count, pages_count = _index_counts(current)
         return {
             "status": "ready",
             "service": "retrieval",
             "documents": docs_count,
             "pages": pages_count,
+            **status,
         }
 
     @application.post("/reload", tags=["system"])
-    def reload_index() -> dict[str, object]:
-        rebuilt = index_loader()
-        with application.state.lock:
-            application.state.index = rebuilt
-            docs_count, pages_count = _index_counts(rebuilt)
+    def reload_index(request: Request) -> dict[str, object]:
+        policy.authorize(request, write=True)
+        with reload_lock:
+            try:
+                rebuilt = index_loader()
+            except (EmbeddingError, PostgresError) as exc:
+                log.exception("Retrieval reload failed")
+                raise HTTPException(status_code=503, detail="retrieval reload failed") from exc
+            with application.state.lock:
+                application.state.index = rebuilt
+                if policy.grants:
+                    return {"status": "reloaded"}
+                docs_count, pages_count = _index_counts(rebuilt)
         return {
             "status": "reloaded",
             "documents": docs_count,
@@ -215,19 +249,28 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
         response_model_exclude_none=True,
         tags=["retrieval"],
     )
-    def search(request: SearchRequest) -> SearchResponse:
+    def search(request: Request, body: SearchRequest) -> SearchResponse:
+        access = policy.authorize(request)
+        filters = access.filters(body.filters)
         with application.state.lock:
             current = application.state.index
         try:
             hits = current.search(
-                request.query,
-                top_k=request.top_k,
-                filters=request.filters,
+                body.query,
+                top_k=body.top_k,
+                filters=filters,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (EmbeddingError, PostgresError) as exc:
+            log.exception("Semantic search failed")
+            raise HTTPException(status_code=503, detail="semantic search unavailable") from exc
+        documents = getattr(current, "documents", {}) or {}
         return SearchResponse(
-            hits=[SearchHit(**hit.to_contract()) for hit in hits]
+            hits=[
+                SearchHit(**hit.to_contract()) for hit in hits
+                if access.can_read(hit.document_id, documents)
+            ]
         )
 
     @application.post(
@@ -236,11 +279,12 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
         response_model_exclude_none=True,
         tags=["retrieval"],
     )
-    def read_page(request: ReadRequest) -> ReadResponse:
+    def read_page(request: Request, body: ReadRequest) -> ReadResponse:
+        access = policy.authorize(request)
         if (
-            request.line_start is not None
-            and request.line_end is not None
-            and request.line_end < request.line_start
+            body.line_start is not None
+            and body.line_end is not None
+            and body.line_end < body.line_start
         ):
             raise HTTPException(
                 status_code=400,
@@ -249,18 +293,21 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
 
         with application.state.lock:
             current = application.state.index
+        documents = getattr(current, "documents", {}) or {}
         page_reader = getattr(current, "page_text", None)
-        raw_page = page_reader(request.document_id, request.page) if callable(page_reader) else ""
+        raw_page = ""
+        if callable(page_reader) and access.can_read(body.document_id, documents):
+            raw_page = page_reader(body.document_id, body.page)
         lines = page_lines(raw_page)
         if not lines:
             raise HTTPException(
                 status_code=404,
-                detail=f"page not found: {request.document_id} p.{request.page}",
+                detail=f"page not found: {body.document_id} p.{body.page}",
             )
 
         total_lines = len(lines)
-        start = request.line_start or 1
-        end = min(request.line_end or total_lines, total_lines)
+        start = body.line_start or 1
+        end = min(body.line_end or total_lines, total_lines)
         if start > total_lines:
             raise HTTPException(
                 status_code=404,
@@ -272,11 +319,10 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
             f"{number}: {line}"
             for number, line in enumerate(slice_lines, start=start)
         )
-        documents = getattr(current, "documents", {}) or {}
-        meta = documents.get(request.document_id)
+        meta = documents.get(body.document_id)
         return ReadResponse(
-            document_id=request.document_id,
-            page=request.page,
+            document_id=body.document_id,
+            page=body.page,
             line_start=start,
             line_end=end,
             total_lines=total_lines,

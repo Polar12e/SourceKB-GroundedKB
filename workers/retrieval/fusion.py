@@ -70,19 +70,18 @@ class HybridIndex:
     ) -> list[SearchHit]:
         if top_k <= 0 or not query.strip():
             return []
+        rankings = [
+            (name, weight, channel.search(query, top_k=max(self.depth, top_k), filters=filters))
+            for name, channel, weight in self.channels if weight > 0
+        ]
+        return self.fuse(rankings, top_k)
 
+    def fuse(self, rankings: Sequence[tuple[str, float, list[SearchHit]]], top_k: int) -> list[SearchHit]:
         fused: dict[str, float] = {}
         best: dict[str, tuple[float, SearchHit]] = {}
         votes: dict[str, set[str]] = {}
 
-        for name, channel, weight in self.channels:
-            if weight <= 0:
-                continue
-            hits = channel.search(
-                query,
-                top_k=max(self.depth, top_k),
-                filters=filters,
-            )
+        for name, weight, hits in rankings:
             for rank, hit in enumerate(hits, start=1):
                 key = hit.chunk_id
                 contribution = weight / (self.k + rank)

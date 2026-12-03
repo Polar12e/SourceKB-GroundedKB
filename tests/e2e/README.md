@@ -1,18 +1,11 @@
-# 系统测试集（黑盒）
+# 系统测试
 
-测试当前本地三服务：retrieval / agent / gateway。
-
-- Fixture：2 文档、3 页合成语料，不依赖 `data/private/`。
-- 用例：`cases.json`（14 条），覆盖健康检查、检索字段、metadata filter、OOV、错误形态、`/ask` citation/拒答、直连与 gateway 代理。
-- Runner：`run_system.py`；启动器：`scripts/run_system_tests.sh`。
-- 运行：
+`make test-system` 在独立端口启动 gateway、retrieval、agent 和 model-gateway。测试使用合成语料与抽取式模式，覆盖健康检查、检索、过滤、读页、引用、拒答和 HTTP 错误契约。
 
 ```bash
 make test-system
 ```
 
-报告写入 `tests/e2e/report.md`。测试失败时脚本返回非零。
+用例在 [cases.json](cases.json)，断言由 [run_system.py](run_system.py) 运行。启动和清理由 [本地栈启动器](../../scripts/local_stack.py) 管理。报告默认写入 `eval-results/system.md`，测试失败时命令返回非零。
 
-这不是检索质量 benchmark；质量评测在 `eval/`。
-
-测试使用独立端口 `18080-18084`，不会干扰开发者正在运行的 `8080-8084` 本地栈。
+默认端口为 `18080`、`18081`、`18083`、`18084`。可以用 `E2E_GATEWAY_PORT` 等环境变量覆盖，启动器和 runner 会使用同一组端口。

@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from workers.retrieval.config import load_config  # noqa: E402
-from workers.retrieval.corpus import load_pages_jsonl  # noqa: E402
-from workers.retrieval.documents import load_documents_manifest  # noqa: E402
+from core.retrieval.config import load_config  # noqa: E402
+from core.retrieval.corpus import load_pages_jsonl  # noqa: E402
+from core.retrieval.documents import load_documents_manifest  # noqa: E402
 from workers.retrieval.index import SearchHit  # noqa: E402
 from workers.retrieval.pipeline import build_channel  # noqa: E402
 from eval.fingerprint import fingerprint  # noqa: E402
@@ -145,7 +145,7 @@ def evaluate_case(hits: list[SearchHit], case: dict, top_k: int) -> CaseMetrics:
         chunk_hit_at_k=1.0 if chunk_rank else 0.0,
         chunk_recall_at_k=covered / len(canonical_ranges) if canonical_ranges else 0.0,
         chunk_rank=chunk_rank,
-        ndcg_at_10=_ndcg_at_10(ranked, canonical_ranges),
+        ndcg_at_10=_ndcg_at_10(hits, canonical_ranges),
         top_chunks=[hit.chunk_id for hit in ranked],
         hard_negative_hits=len(hard_negatives & set(keys)),
     )

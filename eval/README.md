@@ -1,6 +1,6 @@
-# eval（进行中）
+# eval
 
-Retrieval benchmark 与评测入口。
+检索与问答质量评测入口。问答 runner 通过 [共享启动器](../scripts/local_stack.py) 在独立端口运行服务，也可以使用 `--ask-url` 请求已经在运行的服务。生成的报告统一放在 `eval-results/`。
 
 
 ## 合法答案页判定
@@ -59,7 +59,13 @@ make eval-ab
 make eval-crossdoc
 ```
 
-40 题、10 份文档（2201 页）、按 company/split 分组；报告见 [reports/channels_crossdoc_v1.md](reports/channels_crossdoc_v1.md)。当前没有通道通过默认切换门槛，默认保持 `expanded`。
+40 题、10 份文档（2201 页），按 company/split 分组。启用 [语义编排](../deploy/README.md) 后，用财报库的 `DATABASE_URL` 运行以下命令。报告记录每题命中通路、查询延迟和带过滤的 HNSW 执行计划。跨文档报告的 nDCG@10 使用实际获取的前 10 条，Hit/Recall 仍按前 4 条计算。
+
+```bash
+.venv/bin/python -m eval.run_crossdoc \
+  --channels bm25,expanded,dense,hybrid,pgvector,pgvector-hybrid,pgvector-rerank \
+  --out eval-results/p11_crossdoc.md --json-out eval-results/p11_crossdoc.json
+```
 
 ## 端到端 `/ask` 答案级与拒答评测
 
@@ -76,6 +82,20 @@ set -a && . ./.env && set +a && \
 ```
 
 输出 `EvalResult`（`citation_precision` / `citation_recall` / `faithfulness` / `abstention` / `false_answer_rate` / `p50`/`p95` 延迟）并写入 `eval-results/answer_enterprise_v1.*`。
+
+要复跑在线语义版 v2，将 `DATABASE_URL` 指向一份已应用 `internal/store/schema.sql` 的独立空库，然后导入合成数据并启动评测。以下示例运行抽取式模式。增加 `--llm` 并换输出路径可跑 LLM 模式。 [P1.1 基线与引用校验复测](../docs/milestone-settlement-2026-12.md#26-引用校验改进与-v2-复测)
+
+```bash
+.venv/bin/python scripts/seed_postgres.py \
+  --corpus eval/fixtures/enterprise_v2_pages.jsonl \
+  --manifest eval/fixtures/enterprise_v2_documents.json
+.venv/bin/python -m eval.run_answer \
+  --retrieval-channel pgvector-rerank \
+  --cases eval/datasets/enterprise_kb_v2.json \
+  --corpus eval/fixtures/enterprise_v2_pages.jsonl \
+  --manifest eval/fixtures/enterprise_v2_documents.json \
+  --out eval-results/grounding_v2_extractive.md --json-out eval-results/grounding_v2_extractive.json
+```
 
 ## 指标
 

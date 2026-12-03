@@ -1,6 +1,6 @@
 # config（检索参数）
 
-`retrieval.yaml` 是四通路检索的唯一参数入口。逻辑在 `workers/retrieval/`，domain 只提供数据配置（如财务名词表）。
+`retrieval.yaml` 保存分块和检索参数，由 [共享配置加载器](../core/retrieval/config.py) 校验。`workers/retrieval/` 实现检索通路，`domains/` 提供领域词表。
 
 ## 参数
 
@@ -53,11 +53,13 @@ BM25 / expanded / dense / hybrid 四种通道的构建逻辑完全通用；`prof
 - `base_url` 只允许 http/https，且不允许带用户名/密码；
 - 缓存 identity 包含 endpoint/model 或 LSA 超参，避免不同 provider 复用错向量。
 
-## 当前评估
+## PostgreSQL 语义检索
 
-```bash
-make eval-ab
-```
+运行时设置 `RETRIEVAL_CHANNEL=pgvector-rerank` 和 `DATABASE_URL` 会启用 PostgreSQL 在线通路。Pgvector 需为 0.8 或更新版本。默认 Embedding 端点为 `http://127.0.0.1:18086/v1`，可通过 `EMBEDDING_BASE_URL` 覆盖。配置其他模型时同时更新维度、查询与分块前缀以及模型版本。只有相同模型版本才可复用同一向量空间。
 
-报告：[eval/reports/channels_midea_v1.md](../eval/reports/channels_midea_v1.md)。当前默认保持 `expanded`；LSA dense 与 hybrid 尚未证明优于 expanded。
+- `pgvector` 按余弦相似度查询 HNSW，并在数据库过滤后返回候选。
+- `pgvector-hybrid` 使用词法与 HNSW 候选进行加权 RRF。
+- `pgvector-rerank` 对仅由向量命中的候选应用更高的相似度门槛，再按分块内的 IDF 加权词覆盖度重排融合结果。
+
+部署及基准复跑见 [部署说明](../deploy/README.md) 和 [评测说明](../eval/README.md)。
 

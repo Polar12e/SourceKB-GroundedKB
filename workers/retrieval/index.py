@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Protocol
 
-from .chunking import (
+from core.retrieval.chunking import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
     Chunk,
     Page,
     chunk_pages,
-    tokenize,
 )
-from .documents import DocumentMeta
+from core.retrieval.documents import DEFAULT_KNOWLEDGE_BASE, DocumentMeta
+from core.text import tokenize
+
 from .filters import matches_filters, normalize_filters
 from .windows import WINDOW_MAX_CHARS, WINDOW_RADIUS, window_for_lines
 
@@ -130,16 +131,33 @@ class BM25Index:
         self.tokens = [tokenize(chunk.index_text or chunk.text) for chunk in chunks]
         self.term_counts = [Counter(tokens) for tokens in self.tokens]
         self.lengths = [len(tokens) for tokens in self.tokens]
-        self.avg_length = sum(self.lengths) / len(self.lengths) if self.lengths else 0.0
+        self._all_rows = range(len(chunks))
+        self.avg_length, self.idf = self._statistics(self._all_rows)
+        self._rows_by_scope: dict[str, list[int]] = defaultdict(list)
+        for row, chunk in enumerate(chunks):
+            document = self.documents.get(chunk.document_id)
+            scope = document.knowledge_base_id if document else DEFAULT_KNOWLEDGE_BASE
+            self._rows_by_scope[scope].append(row)
+        self._stats_by_scope = {
+            scope: self._statistics(rows)
+            for scope, rows in self._rows_by_scope.items()
+        }
 
+    def _statistics(self, rows: range | list[int]) -> tuple[float, dict[str, float]]:
         document_frequency: Counter[str] = Counter()
-        for counts in self.term_counts:
-            document_frequency.update(counts.keys())
-        total = len(chunks)
-        self.idf = {
+        for row in rows:
+            document_frequency.update(self.term_counts[row].keys())
+        total = len(rows)
+        avg_length = sum(self.lengths[row] for row in rows) / total if total else 0.0
+        return avg_length, {
             term: math.log(1 + (total - frequency + 0.5) / (frequency + 0.5))
             for term, frequency in document_frequency.items()
         }
+
+    def idf_for(self, filters: Mapping[str, str] | None = None) -> dict[str, float]:
+        if filters and "knowledge_base_id" in filters:
+            return self._stats_by_scope.get(filters["knowledge_base_id"], (0.0, {}))[1]
+        return self.idf
 
     @classmethod
     def from_pages(
@@ -187,13 +205,14 @@ class BM25Index:
     def page_text(self, document_id: str, page: int) -> str:
         return self.pages.get((document_id, page), "")
 
-    def coverage(self, query: str) -> float:
+    def coverage(self, query: str, filters: Mapping[str, str] | None = None) -> float:
         """Share of query tokens that exist somewhere in the corpus."""
 
         terms = set(tokenize(query))
         if not terms:
             return 0.0
-        return sum(1 for term in terms if term in self.idf) / len(terms)
+        idf = self.idf_for(filters)
+        return sum(1 for term in terms if term in idf) / len(terms)
 
     def _profiles_for_query(self, filters: Mapping[str, str] | None = None) -> list[QueryProfile]:
         if filters and self.domain_profiles:
@@ -223,7 +242,7 @@ class BM25Index:
 
     def weighted_terms(self, query: str, filters: Mapping[str, str] | None = None) -> dict[str, float]:
         weights: dict[str, float] = {term: 1.0 for term in tokenize(query)}
-        cov = self.coverage(query)
+        cov = self.coverage(query, filters)
         for profile in self._profiles_for_query(filters):
             for term, weight in profile.expanded_terms(query, coverage=cov).items():
                 weights[term] = max(weights.get(term, 0.0), weight)
@@ -247,8 +266,13 @@ class BM25Index:
             return []
 
         scored: list[tuple[float, int]] = []
-        average_length = self.avg_length or 1.0
-        for index, counts in enumerate(self.term_counts):
+        scope = active_filters.get("knowledge_base_id")
+        rows = self._all_rows if scope is None else self._rows_by_scope.get(scope, [])
+        average_length = self.avg_length if scope is None else self._stats_by_scope.get(scope, (0.0, {}))[0]
+        average_length = average_length or 1.0
+        idf = self.idf_for(active_filters)
+        for index in rows:
+            counts = self.term_counts[index]
             if not matches_filters(self.chunks[index].document_id, self.documents, active_filters):
                 continue
             score = 0.0
@@ -261,7 +285,7 @@ class BM25Index:
                 )
                 score += (
                     weight
-                    * self.idf.get(term, 0.0)
+                    * idf.get(term, 0.0)
                     * frequency
                     * (self.k1 + 1)
                     / denominator

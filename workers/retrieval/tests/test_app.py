@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
 from workers.retrieval.app import app, create_app
-from workers.retrieval.chunking import Page
-from workers.retrieval.documents import DocumentMeta
+from core.retrieval.chunking import Page
+from core.retrieval.documents import DocumentMeta
 from workers.retrieval.index import BM25Index
 
 client = TestClient(app)

@@ -6,10 +6,8 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -21,8 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core.retrieval.config import PGVECTOR_CHANNELS  # noqa: E402
+from core.retrieval.corpus import load_pages_jsonl  # noqa: E402
 from eval.fingerprint import fingerprint  # noqa: E402
 from eval.run_retrieval import _overlaps, load_cases  # noqa: E402
+from scripts.local_stack import EVAL_PORT_OFFSET, local_ports, local_url, running_stack  # noqa: E402
 
 DEFAULT_CASES = ROOT / "eval" / "datasets" / "enterprise_kb_v1.json"
 DEFAULT_CORPUS = ROOT / "eval" / "fixtures" / "enterprise_pages.jsonl"
@@ -198,76 +199,46 @@ def _call_ask(ask_url: str, case: dict, timeout: float = 30.0) -> tuple[dict, fl
     return payload, elapsed_ms
 
 
-def _wait_health(port: int, timeout: float = 15.0) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as resp:
-                if resp.status == 200:
-                    return
-        except Exception:
-            time.sleep(0.1)
-    raise RuntimeError(f"service on port {port} did not become healthy")
-
-
-def _ensure_go_binaries() -> None:
-    required = [ROOT / "bin" / name for name in ("gateway", "agent", "model-gateway")]
-    if all(path.exists() for path in required):
-        return
-    subprocess.run(["make", "-s", "build"], cwd=ROOT, check=True)
-
-
 def _run_with_spawned_stack(
     cases: list[dict],
     *,
     corpus: Path,
     manifest: Path,
     llm: bool,
+    retrieval_channel: str | None = None,
     answer_validator: Draft202012Validator,
     result_validator: Draft202012Validator,
-) -> list[dict]:
-    _ensure_go_binaries()
-    env = os.environ.copy()
-    env.update(
-        {
-            "RETRIEVAL_CORPUS": str(corpus),
-            "RETRIEVAL_MANIFEST": str(manifest),
-            "GATEWAY_PORT": "19080",
-            "RETRIEVAL_PORT": "19081",
-            "AGENT_PORT": "19083",
-            "MODEL_GATEWAY_PORT": "19084",
-            "RETRIEVAL_URL": "http://127.0.0.1:19081",
-            "AGENT_URL": "http://127.0.0.1:19083",
-            "MODEL_GATEWAY_URL": "http://127.0.0.1:19084",
-            "LLM_ENABLED": "true" if llm else "false",
-        }
+) -> tuple[list[dict], dict]:
+    ports = local_ports(EVAL_PORT_OFFSET)
+    env = dict(
+        os.environ,
+        RETRIEVAL_CORPUS=str(corpus),
+        RETRIEVAL_MANIFEST=str(manifest),
+        LLM_ENABLED="true" if llm else "false",
     )
-    procs = [
-        subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "workers.retrieval.app:app", "--host", "127.0.0.1", "--port", "19081"],
-            cwd=ROOT,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ),
-        subprocess.Popen([str(ROOT / "bin" / "model-gateway")], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-        subprocess.Popen([str(ROOT / "bin" / "agent")], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-        subprocess.Popen([str(ROOT / "bin" / "gateway")], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
-    ]
-    try:
-        for port in (19081, 19084, 19083, 19080):
-            _wait_health(port)
+    if retrieval_channel:
+        env["RETRIEVAL_CHANNEL"] = retrieval_channel
+    expected_channel = env.get("RETRIEVAL_CHANNEL")
+    if expected_channel in PGVECTOR_CHANNELS:
+        from workers.retrieval.pg_store import load_from_postgres
+
+        dsn = env.get("DATABASE_URL")
+        if not dsn:
+            raise ValueError("pgvector evaluation requires DATABASE_URL")
+        pages, _ = load_from_postgres(dsn)
+        if {(page.document_id, page.page): page.text for page in pages} != {
+            (page.document_id, page.page): page.text for page in load_pages_jsonl(corpus)
+        }:
+            raise ValueError("PostgreSQL pages do not match the answer evaluation corpus")
+    with running_stack(ports, env, log_prefix="eval-") as retrieval:
+        if expected_channel in PGVECTOR_CHANNELS and retrieval.get("channel") != expected_channel:
+            raise RuntimeError("spawned retrieval is not running the requested pgvector channel")
         return _evaluate_cases(
-            "http://127.0.0.1:19080/ask",
+            local_url(ports["gateway"]) + "/ask",
             cases,
             answer_validator=answer_validator,
             result_validator=result_validator,
-        )
-    finally:
-        for proc in procs:
-            proc.terminate()
-        for proc in procs:
-            proc.wait(timeout=5)
+        ), retrieval
 
 
 def _evaluate_cases(
@@ -309,12 +280,18 @@ def build_markdown(
     corpus: Path,
     cases_path: Path,
     mode: str,
+    retrieval: dict | None = None,
 ) -> str:
     fp = fingerprint(corpus, cases_path)
     lines = [
         "# End-to-end /ask evaluation",
         "",
         f"- mode: `{mode}`",
+        *(
+            [f"- retrieval: `{retrieval['channel']}`, `{retrieval['embedding_model']}` "
+             f"({retrieval['embedding_dim']} dimensions), {retrieval['chunks']} indexed chunks"]
+            if retrieval and "embedding_model" in retrieval else []
+        ),
         f"- cases: `{cases_path.name}` ({summary['total']})",
         f"- corpus: `{corpus}`",
         f"- corpus_sha256: `{fp['corpus_sha256']}`",
@@ -352,6 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--ask-url", default=None, help="Existing /ask endpoint; omit to spawn local stack")
     parser.add_argument("--llm", action="store_true", help="Enable LLM_ENABLED=true when spawning local stack")
+    parser.add_argument("--retrieval-channel", help="Retrieval channel for the spawned stack")
     parser.add_argument("--out", type=Path, default=ROOT / "eval-results" / "answer_enterprise_v1.md")
     parser.add_argument("--json-out", type=Path, default=ROOT / "eval-results" / "answer_enterprise_v1.json")
     args = parser.parse_args(argv)
@@ -361,7 +339,10 @@ def main(argv: list[str] | None = None) -> int:
     answer_validator = Draft202012Validator(schemas["answer.schema.json"], registry=registry)
     result_validator = Draft202012Validator(schemas["eval-result.schema.json"], registry=registry)
 
+    retrieval = None
     if args.ask_url:
+        if args.retrieval_channel:
+            parser.error("--retrieval-channel applies only to a spawned stack")
         results = _evaluate_cases(
             args.ask_url,
             cases,
@@ -370,11 +351,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         mode = f"live:{args.ask_url}"
     else:
-        results = _run_with_spawned_stack(
+        results, retrieval = _run_with_spawned_stack(
             cases,
             corpus=args.corpus,
             manifest=args.manifest,
             llm=args.llm,
+            retrieval_channel=args.retrieval_channel,
             answer_validator=answer_validator,
             result_validator=result_validator,
         )
@@ -388,12 +370,16 @@ def main(argv: list[str] | None = None) -> int:
         corpus=args.corpus,
         cases_path=args.cases,
         mode=mode,
+        retrieval=retrieval,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(markdown, encoding="utf-8")
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
     args.json_out.write_text(
-        json.dumps({"mode": mode, "summary": summary, "results": results}, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(
+            {"mode": mode, "retrieval": retrieval, "summary": summary, "results": results},
+            ensure_ascii=False, indent=2,
+        ) + "\n",
         encoding="utf-8",
     )
     print(markdown)

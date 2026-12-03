@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from workers.retrieval.chunking import chunk_pages, line_char_spans  # noqa: E402
-from workers.retrieval.config import load_config  # noqa: E402
-from workers.retrieval.corpus import load_pages_jsonl  # noqa: E402
-from workers.retrieval.documents import load_documents_manifest  # noqa: E402
+from core.retrieval.chunking import chunk_pages, line_char_spans  # noqa: E402
+from core.retrieval.config import load_config  # noqa: E402
+from core.retrieval.corpus import load_pages_jsonl  # noqa: E402
+from core.retrieval.documents import DEFAULT_KNOWLEDGE_BASE, load_documents_manifest  # noqa: E402
 
 
 def _manifest_extra(path: Path) -> dict[str, dict]:
@@ -78,8 +78,8 @@ def seed(
                     INSERT INTO documents (
                         document_id, source, title, company, year, doc_type,
                         category, visibility, lifecycle_status, effective_date,
-                        source_file, source_url, sha256, page_count, status
-                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ready')
+                        source_file, source_url, sha256, page_count, knowledge_base_id, status
+                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ready')
                     ON CONFLICT (document_id) DO UPDATE SET
                         title = EXCLUDED.title,
                         company = EXCLUDED.company,
@@ -95,6 +95,7 @@ def seed(
                         page_count = EXCLUDED.page_count,
                         status = 'ready',
                         updated_at = now()
+                    WHERE documents.knowledge_base_id = EXCLUDED.knowledge_base_id
                     """,
                     (
                         doc_id,
@@ -111,8 +112,11 @@ def seed(
                         meta.source_url if meta else "",
                         raw_sha,
                         len(doc_pages),
+                        meta.knowledge_base_id if meta else DEFAULT_KNOWLEDGE_BASE,
                     ),
                 )
+                if cur.rowcount == 0:
+                    raise ValueError(f"document ID is unavailable for this knowledge base: {doc_id}")
             for doc_id in pages_by_doc:
                 cur.execute("DELETE FROM document_chunks WHERE document_id = %s", (doc_id,))
                 cur.execute("DELETE FROM document_pages WHERE document_id = %s", (doc_id,))
@@ -158,7 +162,7 @@ def seed(
 
     if with_vectors and chunks:
         from workers.embedding.embedding import embed_documents
-        from workers.retrieval.chunking import tokenize
+        from core.text import tokenize
         from workers.retrieval.pg_store import store_chunk_vectors
         from workers.retrieval.pipeline import create_embedder
 

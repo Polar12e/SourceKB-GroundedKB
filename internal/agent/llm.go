@@ -130,9 +130,6 @@ func roundedMatch(rawAnswer string, answerVal, toolVal float64) bool {
 // numberSupported accepts numbers grounded verbatim, via ×100/÷100 unit
 // conversion, or computed by deterministic calc tool calls.
 func numberSupported(answerNumber, citedText string, toolNumbers []float64) bool {
-	if strings.Contains(citedText, answerNumber) {
-		return true
-	}
 	answerValue, ok := parseNumber(answerNumber)
 	if !ok {
 		return false
@@ -208,7 +205,7 @@ func formatInitialEvidence(pool *evidencePool) string {
 	return builder.String()
 }
 
-func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string, hits []searchHit) (answer, llmTrace, error) {
+func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string, hits []searchHit, filters map[string]string) (answer, llmTrace, error) {
 	if h.modelURL == "" {
 		return answer{}, llmTrace{}, errors.New("model gateway URL is empty")
 	}
@@ -263,7 +260,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 				ToolCalls: msg.ToolCalls,
 			})
 			for _, tc := range msg.ToolCalls {
-				result := h.executeTool(ctx, requestID, tc.Function.Name, tc.Function.Arguments, pool)
+				result := h.executeTool(ctx, requestID, tc.Function.Name, tc.Function.Arguments, pool, filters)
 				messages = append(messages, chatMessage{
 					Role:       "tool",
 					ToolCallID: tc.ID,
@@ -320,7 +317,15 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 		return answer{}, trace, errors.New("model returned no known citations")
 	}
 
-	if len(chosen) > 0 {
+	if missingRequestedSubjects(question, chosen) {
+		return answer{}, trace, errors.New("missing cited evidence for one or more requested subjects")
+	}
+	financial, typed := financialQuestion(question)
+	if typed && parsed.Status == "ok" {
+		if err := validateFinancialAnswer(financial, parsed.Answer, chosen); err != nil {
+			return answer{}, trace, err
+		}
+	} else if len(chosen) > 0 {
 		var citedBuilder strings.Builder
 		for _, item := range chosen {
 			citedBuilder.WriteByte('\n')
@@ -330,30 +335,14 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 		// Compare against both raw evidence and a year-folded copy so that
 		// "2026年" in the answer is grounded by "二零二六年" in a PDF table header.
 		groundedText := citedText + "\n" + foldChineseYears(citedText)
+		toolNumbers := groundedCalculations(pool.calculations, groundedText)
 		for _, number := range numberPattern.FindAllString(parsed.Answer, -1) {
-			if !numberSupported(number, groundedText, pool.toolNumbers) {
+			if !numberSupported(number, groundedText, toolNumbers) {
 				return answer{}, trace, fmt.Errorf("answer number %q is not present in cited evidence", number)
 			}
 		}
 	}
 
-	citations := make([]citation, 0, 3)
-	for _, item := range chosen {
-		if len(citations) == 3 {
-			break
-		}
-		citations = append(citations, citation{
-			DocumentID: item.DocumentID,
-			Page:       item.Page,
-			LineStart:  item.LineStart,
-			LineEnd:    item.LineEnd,
-			Quote:      truncateRunes(item.Text, 2000),
-			URL:        h.buildCitationURL(item.DocumentID, item.SourceURL, item.Page, item.LineStart, item.LineEnd),
-		})
-	}
-	if citations == nil {
-		citations = []citation{}
-	}
 	trace.Outcome = "llm_" + parsed.Status
-	return answer{Answer: parsed.Answer, Status: parsed.Status, Citations: citations}, trace, nil
+	return answer{Answer: parsed.Answer, Status: parsed.Status, Citations: h.citationsFor(chosen)}, trace, nil
 }

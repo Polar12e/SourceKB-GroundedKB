@@ -13,6 +13,7 @@
     },
     "filters": {
       "type": "object",
+      "description": "Narrows the server-assigned knowledge base. A different knowledge_base_id is forbidden.",
       "additionalProperties": {
         "type": "string"
       }

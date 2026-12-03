@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"grounded-kb.local/internal/platform/kbscope"
 	"grounded-kb.local/internal/store"
 )
 
@@ -161,8 +164,13 @@ func NewHandlerWithOptions(retrievalURL, modelGatewayURL string, enabled bool, m
 		modelURL:     modelURL,
 		llmEnabled:   enabled,
 		maxSteps:     maxSteps,
-		client:       &http.Client{Timeout: 30 * time.Second},
-		modelClient:  &http.Client{Timeout: 60 * time.Second},
+		client: &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		modelClient: &http.Client{Timeout: 60 * time.Second},
 	}, nil
 }
 
@@ -207,6 +215,7 @@ func (h *Handler) searchRetrieval(ctx context.Context, requestID, query string, 
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("X-Request-ID", requestID)
+	kbscope.ForwardAuthorization(ctx, httpRequest)
 
 	httpResponse, err := h.client.Do(httpRequest)
 	if err != nil {
@@ -272,7 +281,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var retErr *retrievalHTTPError
 		if errors.As(err, &retErr) {
-			if statusCode >= 400 && statusCode < 500 {
+			if statusCode == http.StatusForbidden {
+				writeError(w, http.StatusForbidden, "knowledge_base_forbidden", retErr.message)
+			} else if statusCode >= 400 && statusCode < 500 {
 				writeError(w, http.StatusBadRequest, "retrieval_rejected", retErr.message)
 			} else {
 				writeError(w, http.StatusBadGateway, "retrieval_error", retErr.message)
@@ -340,24 +351,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Use the evidence set rather than blindly treating the first raw hit as
-	// the answer. The best verified chunk supplies the extractive answer; up to
-	// three verified chunks are exposed as citations.
-	best := verified[0]
-	quote := truncateRunes(strings.TrimSpace(best.AnchorText), 2000)
-	citations := make([]citation, 0, 3)
-	for _, hit := range verified {
-		if len(citations) == 3 {
-			break
-		}
-		citations = append(citations, citation{
-			DocumentID: hit.DocumentID,
-			Page:       hit.Locator.Page,
-			LineStart:  hit.Anchor.LineStart,
-			LineEnd:    hit.Anchor.LineEnd,
-			Quote:      truncateRunes(strings.TrimSpace(hit.AnchorText), 2000),
-			URL:        h.buildCitationURL(hit.DocumentID, hit.SourceURL, hit.Locator.Page, hit.Anchor.LineStart, hit.Anchor.LineEnd),
+	if calculated, handled := h.compareLodging(r.Context(), requestID, request.Question, verified); handled {
+		calculated.TraceID = traceID
+		h.logAndRecordTrace(r.Context(), store.AgentTrace{
+			TraceID: traceID, Question: request.Question, Outcome: "policy_comparison",
+			Status: calculated.Status, RetrievalMS: retrievalMS, TotalMS: time.Since(started).Milliseconds(),
+			CitationsCount: len(calculated.Citations),
 		})
+		writeJSON(w, http.StatusOK, calculated)
+		return
 	}
 
 	warning := extractiveWarning
@@ -365,7 +367,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fallbackReason := ""
 	if h.llmEnabled {
 		llmStarted := time.Now()
-		generated, trace, err := h.answerWithLLM(r.Context(), requestID, request.Question, verified)
+		generated, trace, err := h.answerWithLLM(r.Context(), requestID, request.Question, verified, request.Filters)
 		llmMS := time.Since(llmStarted).Milliseconds()
 		if err == nil {
 			generated.TraceID = traceID
@@ -392,22 +394,100 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		warning = fallbackWarning
 	}
 
+	fallback := h.extractiveAnswer(request.Question, verified, warning)
+	fallback.TraceID = traceID
+	if fallback.Status != "ok" {
+		outcome += "_insufficient"
+	}
 	h.logAndRecordTrace(r.Context(), store.AgentTrace{
 		TraceID:        traceID,
 		Question:       request.Question,
 		Outcome:        outcome,
-		Status:         "ok",
+		Status:         fallback.Status,
 		FallbackReason: fallbackReason,
 		RetrievalMS:    retrievalMS,
 		TotalMS:        time.Since(started).Milliseconds(),
-		CitationsCount: len(citations),
+		CitationsCount: len(fallback.Citations),
 	})
-	writeJSON(w, http.StatusOK, answer{
-		Answer:    warning + quote,
-		Status:    "ok",
-		Citations: citations,
-		TraceID:   traceID,
-	})
+	writeJSON(w, http.StatusOK, fallback)
+}
+
+func insufficientAnswer() answer {
+	return answer{Answer: abstainByModel, Status: "insufficient_evidence", Citations: []citation{}}
+}
+
+func (h *Handler) citationsFor(items []evidenceItem) []citation {
+	citations := make([]citation, 0, len(items))
+	for _, item := range items {
+		citations = append(citations, citation{
+			DocumentID: item.DocumentID, Page: item.Page, LineStart: item.LineStart, LineEnd: item.LineEnd,
+			Quote: truncateRunes(item.Text, 2000),
+			URL:   h.buildCitationURL(item.DocumentID, item.SourceURL, item.Page, item.LineStart, item.LineEnd),
+		})
+	}
+	return citations
+}
+
+func (h *Handler) extractiveAnswer(question string, hits []searchHit, warning string) answer {
+	items := make([]evidenceItem, 0, len(hits))
+	for _, hit := range hits {
+		items = append(items, evidenceFromHit(hit))
+	}
+	if intent, typed := financialQuestion(question); typed {
+		fact, ok := uniqueFinancialFact(financialFacts(items, intent, intent.year))
+		if !ok {
+			return insufficientAnswer()
+		}
+		if intent.prior != "" {
+			percent, prior, ok := financialGrowth(items, intent, fact)
+			if !ok {
+				return insufficientAnswer()
+			}
+			selected := []evidenceItem{fact.evidence}
+			if prior.evidence != fact.evidence {
+				selected = append(selected, prior.evidence)
+			}
+			direction := "增长"
+			if percent < 0 {
+				direction = "下降"
+			}
+			return answer{
+				Answer: fmt.Sprintf("%s%s年%s同比%s%.2f%%。", warning, intent.year, intent.metric[0], direction, math.Abs(percent)),
+				Status: "ok", Citations: h.citationsFor(selected),
+			}
+		}
+		label := fact.label
+		if intent.unit != "" {
+			label = intent.unit
+		}
+		origin, dest := measurementUnit(fact.label), measurementUnit(label)
+		if origin.dimension != dest.dimension {
+			return insufficientAnswer()
+		}
+		value := fact.value * origin.scale / dest.scale
+		return answer{
+			Answer: fmt.Sprintf("%s%s年%s为%s%s。", warning, intent.year, intent.metric[0],
+				strconv.FormatFloat(value, 'f', -1, 64), label),
+			Status: "ok", Citations: h.citationsFor([]evidenceItem{fact.evidence}),
+		}
+	}
+	items = items[:min(3, len(items))]
+	if missingRequestedSubjects(question, items) || (strings.Contains(question, "结合") && strings.Contains(question, "折合")) {
+		return insufficientAnswer()
+	}
+	if strings.Contains(question, "比重") || strings.Contains(question, "比例") {
+		hasRatio := false
+		for _, value := range quantities(items[0].Text) {
+			if measurementUnit(value.label).dimension == "percent" {
+				hasRatio = true
+				break
+			}
+		}
+		if !hasRatio {
+			return insufficientAnswer()
+		}
+	}
+	return answer{Answer: warning + truncateRunes(items[0].Text, 2000), Status: "ok", Citations: h.citationsFor(items)}
 }
 
 func (h *Handler) logAndRecordTrace(ctx context.Context, trace store.AgentTrace) {

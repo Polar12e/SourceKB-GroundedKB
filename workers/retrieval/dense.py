@@ -7,6 +7,15 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from core.retrieval.chunking import (
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    Chunk,
+    Page,
+    chunk_pages,
+)
+from core.retrieval.documents import DocumentMeta
+from core.text import tokenize
 from workers.embedding.embedding import (
     Embedder,
     EmbeddingCache,
@@ -14,15 +23,6 @@ from workers.embedding.embedding import (
     embed_documents,
 )
 
-from .chunking import (
-    CHUNK_OVERLAP,
-    CHUNK_SIZE,
-    Chunk,
-    Page,
-    chunk_pages,
-    tokenize,
-)
-from .documents import DocumentMeta
 from .filters import matches_filters, normalize_filters
 from .index import SearchHit
 from .windows import WINDOW_MAX_CHARS, WINDOW_RADIUS, window_for_lines

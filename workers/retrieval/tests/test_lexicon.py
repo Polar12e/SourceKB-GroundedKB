@@ -22,7 +22,7 @@ def test_terms_already_present_are_not_repeated() -> None:
 
 
 def test_rewrite_weight_comes_from_profile_config() -> None:
-    from workers.retrieval.config import load_config
+    from core.retrieval.config import load_config
     weight = load_config()["profiles"]["finance"]["expansion_weight"]
     assert 0 < weight < 1
 

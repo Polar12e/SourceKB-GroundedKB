@@ -3,6 +3,7 @@
 .env
 .env.*
 .tools
+.cache
 .venv
 bin
 **/__pycache__
@@ -10,4 +11,5 @@ bin
 **/.pytest_cache
 **/.ruff_cache
 docs
+data/private
 eval-results

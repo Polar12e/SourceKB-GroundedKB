@@ -223,7 +223,12 @@ class OpenAICompatibleEmbedder:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), self.batch_size):
             vectors.extend(self._encode_batch(list(texts[start:start + self.batch_size])))
-        matrix = np.asarray([self._check_width(vector) for vector in vectors], dtype=np.float32)
+        try:
+            matrix = np.asarray([self._check_width(vector) for vector in vectors], dtype=np.float32)
+        except (TypeError, ValueError) as exc:
+            raise EmbeddingError("embedding response contains invalid vector values") from exc
+        if not np.isfinite(matrix).all() or not matrix.any(axis=1).all():
+            raise EmbeddingError("embedding response contains non-finite or zero vectors")
         return unit_normalize(matrix)
 
     def _check_width(self, vector: Sequence[float]) -> Sequence[float]:
@@ -259,14 +264,16 @@ class OpenAICompatibleEmbedder:
 
     @staticmethod
     def _parse(payload: dict, expected: int) -> list[list[float]]:
-        data = payload.get("data")
+        data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, list) or len(data) != expected:
             raise EmbeddingError(f"embedding response shape mismatch: expected {expected} vectors")
-        ordered = sorted(data, key=lambda item: item.get("index", 0))
         try:
+            ordered = sorted(data, key=lambda item: item["index"])
+            if [item["index"] for item in ordered] != list(range(expected)):
+                raise EmbeddingError("embedding response indices do not match the input batch")
             return [item["embedding"] for item in ordered]
         except (KeyError, TypeError) as exc:
-            raise EmbeddingError(f"embedding response is missing 'embedding': {exc}") from exc
+            raise EmbeddingError("embedding response is missing an index or vector") from exc
 
 
 def corpus_fingerprint(texts: Sequence[str]) -> str:

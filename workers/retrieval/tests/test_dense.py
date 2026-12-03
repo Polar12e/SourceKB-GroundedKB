@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 
 from workers.embedding.embedding import EmbeddingCache, unit_normalize
-from workers.retrieval.chunking import Page
+from core.retrieval.chunking import Page
 from workers.retrieval.dense import DenseIndex
-from workers.retrieval.documents import DocumentMeta
+from core.retrieval.documents import DocumentMeta
 from workers.retrieval.fusion import HybridIndex
 from workers.retrieval.index import BM25Index
 

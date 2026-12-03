@@ -13,9 +13,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from eval.run_retrieval import DEFAULT_CASES, DEFAULT_CORPUS, evaluate_case, load_cases  # noqa: E402
-from workers.retrieval.config import load_config  # noqa: E402
-from workers.retrieval.corpus import load_pages_jsonl  # noqa: E402
-from workers.retrieval.documents import load_documents_manifest  # noqa: E402
+from core.retrieval.config import load_config  # noqa: E402
+from core.retrieval.corpus import load_pages_jsonl  # noqa: E402
+from core.retrieval.documents import load_documents_manifest  # noqa: E402
 from workers.retrieval.pipeline import CHANNELS, build_channel  # noqa: E402
 from eval.fingerprint import fingerprint  # noqa: E402
 

@@ -10,6 +10,8 @@ import (
 
 	agentapi "grounded-kb.local/internal/agent"
 	"grounded-kb.local/internal/platform/config"
+	"grounded-kb.local/internal/platform/kbscope"
+	"grounded-kb.local/internal/platform/proxy"
 	"grounded-kb.local/internal/platform/service"
 	"grounded-kb.local/internal/store"
 )
@@ -19,6 +21,11 @@ func main() {
 	modelURL := config.EnvOr("MODEL_GATEWAY_URL", "http://127.0.0.1:8084")
 	llmEnabled := config.EnvBool("LLM_ENABLED")
 	maxSteps := config.EnvPositiveInt("AGENT_MAX_STEPS", 5)
+	policy, err := kbscope.Load()
+	if err != nil {
+		slog.Error("invalid knowledge base access policy", "error", err)
+		os.Exit(1)
+	}
 
 	handler, err := agentapi.NewHandlerWithOptions(retrievalURL, modelURL, llmEnabled, maxSteps)
 	if err != nil {
@@ -44,7 +51,7 @@ func main() {
 	}
 
 	if err := service.RunWithRoutes("agent", "AGENT_PORT", 8083, func(mux *http.ServeMux) error {
-		mux.Handle("POST /ask", handler)
+		mux.Handle("POST /ask", proxy.WithRequestID(policy.Protect(handler)))
 		return nil
 	}); err != nil {
 		slog.Error("service failed", "service", "agent", "error", err)

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"grounded-kb.local/internal/platform/kbscope"
 )
 
 type evidenceItem struct {
@@ -21,14 +23,15 @@ type evidenceItem struct {
 	LineStart  int
 	LineEnd    int
 	Text       string
+	Title      string
 	SourceURL  string
 }
 
 type evidencePool struct {
-	byID        map[string]evidenceItem
-	order       []string
-	toolNumbers []float64
-	toolsUsed   []string
+	byID         map[string]evidenceItem
+	order        []string
+	calculations []calculation
+	toolsUsed    []string
 }
 
 func newEvidencePool(initial []searchHit) *evidencePool {
@@ -48,7 +51,15 @@ func (p *evidencePool) addHit(hit searchHit) {
 	if hit.ChunkID == "" {
 		return
 	}
-	item := evidenceItem{
+	item := evidenceFromHit(hit)
+	if _, exists := p.byID[item.ID]; !exists {
+		p.order = append(p.order, item.ID)
+	}
+	p.byID[item.ID] = item
+}
+
+func evidenceFromHit(hit searchHit) evidenceItem {
+	return evidenceItem{
 		ID:         hit.ChunkID,
 		DocumentID: hit.DocumentID,
 		Page:       hit.Locator.Page,
@@ -57,10 +68,6 @@ func (p *evidencePool) addHit(hit searchHit) {
 		Text:       strings.TrimSpace(hit.AnchorText),
 		SourceURL:  hit.SourceURL,
 	}
-	if _, exists := p.byID[item.ID]; !exists {
-		p.order = append(p.order, item.ID)
-	}
-	p.byID[item.ID] = item
 }
 
 func (p *evidencePool) addRead(resp readResponse) string {
@@ -72,6 +79,7 @@ func (p *evidencePool) addRead(resp readResponse) string {
 		LineStart:  resp.LineStart,
 		LineEnd:    resp.LineEnd,
 		Text:       strings.TrimSpace(resp.Text),
+		Title:      resp.Title,
 		SourceURL:  resp.SourceURL,
 	}
 	if _, exists := p.byID[id]; !exists {
@@ -81,10 +89,13 @@ func (p *evidencePool) addRead(resp readResponse) string {
 	return id
 }
 
-func (p *evidencePool) addToolNumber(value float64) {
-	if !math.IsNaN(value) && !math.IsInf(value, 0) {
-		p.toolNumbers = append(p.toolNumbers, value)
+func (p *evidencePool) hasDocument(documentID string) bool {
+	for _, evidence := range p.byID {
+		if evidence.DocumentID == documentID {
+			return true
+		}
 	}
+	return false
 }
 
 type readRequest struct {
@@ -126,7 +137,7 @@ func agentToolSpecs() []toolDefinition {
 			Type: "function",
 			Function: toolFunctionSchema{
 				Name:        "search_knowledge_base",
-				Description: "Search indexed documents (shareholder reports, disclosures, internal policies) and return matching chunks with chunk_id, page, and line range.",
+				Description: "Search within the user's document filters and return chunks with chunk_id, page, and line range. Tool filters can narrow the search.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -142,7 +153,7 @@ func agentToolSpecs() []toolDefinition {
 			Type: "function",
 			Function: toolFunctionSchema{
 				Name:        "read_page",
-				Description: "Read a full document page or specific line range when a retrieved chunk omits table headers, units, or policy exception clauses.",
+				Description: "Read a page or line range in a retrieved document when a chunk omits table headers, units, or policy exception clauses.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -159,7 +170,7 @@ func agentToolSpecs() []toolDefinition {
 			Type: "function",
 			Function: toolFunctionSchema{
 				Name:        "calc",
-				Description: "Evaluate deterministic arithmetic (+, -, *, /, parentheses, commas, %) for financial ratios, growth rates, differences, or unit conversions.",
+				Description: "Evaluate arithmetic (+, -, *, /, parentheses, commas, %) using values from the evidence. Cite every source needed to reproduce the calculation.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -183,6 +194,7 @@ func (h *Handler) readRetrievalPage(ctx context.Context, requestID string, req r
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("X-Request-ID", requestID)
+	kbscope.ForwardAuthorization(ctx, httpReq)
 
 	resp, err := h.client.Do(httpReq)
 	if err != nil {
@@ -200,7 +212,7 @@ func (h *Handler) readRetrievalPage(ctx context.Context, requestID string, req r
 	return parsed, nil
 }
 
-func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs string, pool *evidencePool) string {
+func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs string, pool *evidencePool, filters map[string]string) string {
 	pool.toolsUsed = append(pool.toolsUsed, name)
 	switch name {
 	case "search_knowledge_base":
@@ -215,6 +227,14 @@ func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs stri
 		topK := args.TopK
 		if topK < 1 || topK > 10 {
 			topK = 5
+		}
+		if args.Filters == nil {
+			args.Filters = make(map[string]string, len(filters))
+		}
+		for key, value := range filters {
+			if strings.TrimSpace(value) != "" {
+				args.Filters[key] = value
+			}
 		}
 		hits, _, err := h.searchRetrieval(ctx, requestID, strings.TrimSpace(args.Query), args.Filters, topK)
 		if err != nil {
@@ -244,6 +264,13 @@ func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs stri
 			return mustJSON(map[string]string{"error": "invalid read_page arguments: document_id and page >= 1 required"})
 		}
 		args.DocumentID = strings.TrimSpace(args.DocumentID)
+		if len(filters) > 0 && !pool.hasDocument(args.DocumentID) {
+			for _, value := range filters {
+				if strings.TrimSpace(value) != "" {
+					return mustJSON(map[string]string{"error": "search for this document within the request filters before reading it"})
+				}
+			}
+		}
 		pageResp, err := h.readRetrievalPage(ctx, requestID, args)
 		if err != nil {
 			return mustJSON(map[string]string{"error": err.Error()})
@@ -270,14 +297,14 @@ func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs stri
 		if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || strings.TrimSpace(args.Expression) == "" {
 			return mustJSON(map[string]string{"error": "invalid calc arguments: expression required"})
 		}
-		value, err := evalExpression(args.Expression)
+		result, err := evaluateCalculation(args.Expression)
 		if err != nil {
 			return mustJSON(map[string]string{"error": err.Error()})
 		}
-		pool.addToolNumber(value)
+		pool.calculations = append(pool.calculations, result)
 		return mustJSON(map[string]any{
 			"expression": args.Expression,
-			"value":      strconv.FormatFloat(value, 'f', -1, 64),
+			"value":      strconv.FormatFloat(result.value, 'f', -1, 64),
 		})
 
 	default:
@@ -296,24 +323,35 @@ func mustJSON(value any) string {
 // evalExpression evaluates basic arithmetic expressions (+, -, *, /, parentheses,
 // commas in numbers, and % suffixes) without external dependencies.
 func evalExpression(expr string) (float64, error) {
+	result, err := evaluateCalculation(expr)
+	return result.value, err
+}
+
+type calculation struct {
+	value    float64
+	operands []float64
+}
+
+func evaluateCalculation(expr string) (calculation, error) {
 	p := exprParser{src: expr}
 	val, err := p.parseExpr()
 	if err != nil {
-		return 0, err
+		return calculation{}, err
 	}
 	p.skipSpace()
 	if p.pos < len(p.src) {
-		return 0, fmt.Errorf("unexpected token %q", p.src[p.pos:])
+		return calculation{}, fmt.Errorf("unexpected token %q", p.src[p.pos:])
 	}
 	if math.IsNaN(val) || math.IsInf(val, 0) {
-		return 0, errors.New("arithmetic result is not finite")
+		return calculation{}, errors.New("arithmetic result is not finite")
 	}
-	return val, nil
+	return calculation{value: val, operands: p.operands}, nil
 }
 
 type exprParser struct {
-	src string
-	pos int
+	src      string
+	pos      int
+	operands []float64
 }
 
 func (p *exprParser) skipSpace() {
@@ -435,6 +473,10 @@ func (p *exprParser) parseFactor() (float64, error) {
 	if p.pos < len(p.src) && p.src[p.pos] == '%' {
 		p.pos++
 		val /= 100
+	}
+	// A final multiplication by 100 scales a ratio into a percentage.
+	if val != 100 || p.pos != len(p.src) || !strings.HasSuffix(strings.TrimSpace(p.src[:start]), "*") {
+		p.operands = append(p.operands, val)
 	}
 	return val, nil
 }

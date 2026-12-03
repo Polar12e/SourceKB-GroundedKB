@@ -1,0 +1,32 @@
+services:
+  embedding:
+    build:
+      context: ..
+      dockerfile: deploy/docker/embedding.Dockerfile
+    environment:
+      EMBEDDING_THREADS: ${EMBEDDING_THREADS:-4}
+    volumes:
+      - type: bind
+        source: ${EMBEDDING_MODEL_DIR:-../.cache/models/multilingual-e5-small}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:${EMBEDDING_HOST_PORT:-18086}:8086"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8086/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  retrieval:
+    environment:
+      RETRIEVAL_CHANNEL: ${RETRIEVAL_CHANNEL:-pgvector-rerank}
+      EMBEDDING_BASE_URL: http://embedding:8086/v1
+    depends_on:
+      embedding:
+        condition: service_healthy
+    healthcheck:
+      start_period: 30m

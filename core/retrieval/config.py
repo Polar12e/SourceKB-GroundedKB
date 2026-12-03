@@ -1,4 +1,4 @@
-"""Load and validate retrieval configuration."""
+"""Load and validate configuration shared by ingestion, retrieval and evaluation."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "config" / "retrieval.yaml"
 KNOWN_CHANNELS = {"bm25", "expanded", "dense", "hybrid"}
+PGVECTOR_CHANNELS = ("pgvector", "pgvector-hybrid", "pgvector-rerank")
 
 
 class ChunkingSettings(BaseModel):
@@ -131,6 +132,23 @@ class ChannelSettings(BaseModel):
         return value
 
 
+class PgVectorSettings(ChannelSettings):
+    provider: Literal["openai"] = "openai"
+    model: str = "multilingual-e5-small"
+    base_url: str = "http://127.0.0.1:18086/v1"
+    api_key_env: str | None = None
+    dim: int = Field(default=384, ge=1, le=2000)
+    batch_size: int = Field(default=32, gt=0)
+    model_revision: str = ""
+    query_prefix: str = "query: "
+    passage_prefix: str = "passage: "
+    min_similarity: float = Field(default=0.78, ge=0, lt=1)
+    dense_weight: float = Field(default=0.15, gt=0)
+    rrf_k: int = Field(default=10, ge=0)
+    semantic_only_similarity: float = Field(default=0.87, ge=0, lt=1)
+    rerank_weight: float = Field(default=0.25, ge=0)
+
+
 class RetrievalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -141,6 +159,7 @@ class RetrievalConfig(BaseModel):
     rrf: RRFSettings
     profiles: dict[str, ProfileSettings]
     channels: dict[str, ChannelSettings]
+    pgvector: PgVectorSettings = Field(default_factory=PgVectorSettings)
 
     @model_validator(mode="after")
     def _validate_references(self) -> "RetrievalConfig":
@@ -149,7 +168,7 @@ class RetrievalConfig(BaseModel):
         unknown = set(self.channels) - KNOWN_CHANNELS
         if unknown:
             raise ValueError(f"unknown channels: {sorted(unknown)}")
-        if self.default_channel not in self.channels:
+        if self.default_channel not in self.channels and self.default_channel not in PGVECTOR_CHANNELS:
             raise ValueError("default_channel must reference a configured channel")
 
         expanded = self.channels.get("expanded")
@@ -213,6 +232,8 @@ def load_config(path: str | Path | None = None) -> dict:
     if not isinstance(payload, dict):
         raise ValueError(f"{config_path}: top-level config must be a mapping")
     try:
+        if endpoint := os.getenv("EMBEDDING_BASE_URL"):
+            payload.setdefault("pgvector", {})["base_url"] = endpoint
         config = RetrievalConfig.model_validate(payload)
     except Exception as exc:
         raise ValueError(f"{config_path}: invalid retrieval config: {exc}") from exc

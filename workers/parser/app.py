@@ -8,9 +8,9 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from workers.retrieval.chunking import CHUNK_OVERLAP, CHUNK_SIZE, Page, chunk_pages
-from workers.retrieval.config import load_config
-from workers.retrieval.documents import DocumentMeta
+from core.retrieval.chunking import CHUNK_OVERLAP, CHUNK_SIZE, Page, chunk_pages
+from core.retrieval.config import load_config
+from core.retrieval.documents import DocumentMeta
 
 from .clean import extract_pdf_pages_with_anchors, extract_text_pages_with_anchors
 from .extract_markdown import PAGE_BREAK_PATTERN
