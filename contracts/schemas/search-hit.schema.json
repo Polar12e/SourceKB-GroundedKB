@@ -50,6 +50,10 @@
         "minLength": 1
       },
       "uniqueItems": true
+    },
+    "source_url": {
+      "type": "string",
+      "minLength": 1
     }
   }
 }

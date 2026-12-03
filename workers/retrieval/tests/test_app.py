@@ -204,3 +204,24 @@ def test_read_page_rejects_bad_range_and_missing_page() -> None:
     missing = local.post("/read", json={"document_id": "doc-a", "page": 99})
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "not_found"
+
+
+def test_readyz_and_reload_swap_active_index() -> None:
+    initial = BM25Index.from_pages([Page("doc-1", 1, "旧内容")])
+    updated = BM25Index.from_pages(
+        [Page("doc-2", 1, "新制度出差标准")],
+        documents={"doc-2": DocumentMeta("doc-2", category="policy")},
+    )
+    local = TestClient(create_app(initial, loader=lambda: updated))
+
+    ready = local.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json()["pages"] == 1
+    assert local.post("/search", json={"query": "新制度"}).json()["hits"] == []
+
+    reloaded = local.post("/reload")
+    assert reloaded.status_code == 200
+    assert reloaded.json()["status"] == "reloaded"
+    assert reloaded.json()["documents"] == 1
+    hits = local.post("/search", json={"query": "新制度"}).json()["hits"]
+    assert hits and hits[0]["document_id"] == "doc-2"

@@ -37,6 +37,24 @@ paths:
               schema:
                 $ref: './schemas/health.schema.json'
   /documents:
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: List ingested documents
+      responses:
+        '200':
+          description: Document list
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [documents]
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      $ref: './schemas/document.schema.json'
     post:
       tags: [documents]
       operationId: createDocument
@@ -53,6 +71,8 @@ paths:
                 file:
                   type: string
                   format: binary
+                document_id:
+                  type: string
                 title:
                   type: string
                   minLength: 1
@@ -64,6 +84,16 @@ paths:
                   maximum: 2100
                 doc_type:
                   type: string
+                category:
+                  type: string
+                visibility:
+                  type: string
+                lifecycle_status:
+                  type: string
+                effective_date:
+                  type: string
+                source_url:
+                  type: string
       responses:
         '202':
           description: Document accepted and queued for ingest
@@ -72,6 +102,75 @@ paths:
               schema:
                 $ref: './schemas/document.schema.json'
         '400':
+          $ref: '#/components/responses/BadRequest'
+  /documents/{document_id}:
+    get:
+      tags: [documents]
+      operationId: getDocument
+      summary: Get document metadata and ingest status
+      parameters:
+        - name: document_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Document metadata
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/document.schema.json'
+        '404':
+          $ref: '#/components/responses/BadRequest'
+  /documents/{document_id}/file:
+    get:
+      tags: [documents]
+      operationId: getDocumentFile
+      summary: Download or stream original uploaded document file
+      parameters:
+        - name: document_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Original document file
+        '302':
+          description: Redirect to external source_url
+        '404':
+          $ref: '#/components/responses/BadRequest'
+  /documents/{document_id}/view:
+    get:
+      tags: [documents]
+      operationId: viewDocumentPage
+      summary: Render document page with line and origin-anchor highlights
+      parameters:
+        - name: document_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: line_start
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: line_end
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: HTML viewer for cited document page
+        '404':
           $ref: '#/components/responses/BadRequest'
   /search:
     post:

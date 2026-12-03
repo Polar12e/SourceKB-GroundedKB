@@ -43,12 +43,30 @@ profiles:
     notes_markers: [为什么, 重述, 重分类, 影响, 附注, 会计政策, 调整]
     # multiplicative page prior alpha: score *= (1 + alpha)
     statement_bonus: 0.3
+  policy:
+    mode: builtin
+    term_table: domains/policy/terms.json
+    expansion_weight: 0.45
+    oov_threshold: 0.5
+    builtin_expansions:
+      差旅: [出差, 住宿, 报销]
+      住宿标准: [住宿, 限额, 超标]
+      超预算: [超标, 书面审批, 自行承担]
+      特批: [书面审批, 豁免, 例外]
+      关联交易: [关联方, 披露, 独立董事]
+      废止: [失效, 修订, 生效日期]
+    statement_titles: []
+    notes_markers: []
+    statement_bonus: 0.0
 
 channels:
   bm25:
     profile: null
   expanded:
     profile: finance
+    domain_profiles:
+      policy: policy
+      governance: policy
   dense:
     provider: lsa
     dim: 192

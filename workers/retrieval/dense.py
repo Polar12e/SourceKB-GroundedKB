@@ -151,6 +151,7 @@ class DenseIndex:
             matched = tuple(
                 term for term in dict.fromkeys(tokenize(query)) if term in chunk_terms
             )
+            meta = self.documents.get(chunk.document_id)
             hits.append(
                 SearchHit(
                     chunk_id=chunk.chunk_id,
@@ -163,6 +164,7 @@ class DenseIndex:
                     anchor_end=chunk.line_end,
                     anchor_text=chunk.text,
                     section=chunk.section,
+                    source_url=(meta.source_url or None) if meta is not None else None,
                     score=score,
                     matched_terms=matched,
                     channels=("dense",),

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	agentapi "grounded-kb.local/internal/agent"
 	"grounded-kb.local/internal/platform/config"
 	"grounded-kb.local/internal/platform/service"
+	"grounded-kb.local/internal/store"
 )
 
 func main() {
@@ -15,10 +19,28 @@ func main() {
 	modelURL := config.EnvOr("MODEL_GATEWAY_URL", "http://127.0.0.1:8084")
 	llmEnabled := config.EnvBool("LLM_ENABLED")
 	maxSteps := config.EnvPositiveInt("AGENT_MAX_STEPS", 5)
+
 	handler, err := agentapi.NewHandlerWithOptions(retrievalURL, modelURL, llmEnabled, maxSteps)
 	if err != nil {
 		slog.Error("invalid agent configuration", "error", err)
 		os.Exit(1)
+	}
+	if publicBase := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); publicBase != "" {
+		handler.WithPublicBaseURL(publicBase)
+	}
+
+	var pgStore *store.Store
+	if dsn := strings.TrimSpace(os.Getenv("DATABASE_URL")); dsn != "" {
+		openCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		opened, err := store.Open(openCtx, dsn)
+		cancel()
+		if err != nil {
+			slog.Warn("agent postgres trace store unavailable", "error", err)
+		} else {
+			pgStore = opened
+			handler.WithTraceRecorder(pgStore)
+			defer func() { _ = pgStore.Close() }()
+		}
 	}
 
 	if err := service.RunWithRoutes("agent", "AGENT_PORT", 8083, func(mux *http.ServeMux) error {

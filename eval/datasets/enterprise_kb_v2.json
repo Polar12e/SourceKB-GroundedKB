@@ -1,0 +1,389 @@
+[
+  {
+    "case_id": "v2-q01",
+    "question": "现行制度下，一线城市和二线城市的出差住宿上限分别是多少元？",
+    "type": "table",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-travel-2026",
+        "page": 1,
+        "line_start": 4,
+        "line_end": 9
+      }
+    ],
+    "hard_negatives": [
+      {
+        "document_id": "pol-travel-2024",
+        "page": 1,
+        "line_start": 1,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "700",
+      "unit": "元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q02",
+    "question": "特殊旺季城市（三亚、拉萨、丽江）出差住宿最高限额是多少元？",
+    "type": "table",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-travel-2026",
+        "page": 1,
+        "line_start": 9,
+        "line_end": 9
+      }
+    ],
+    "expected": {
+      "value": "850",
+      "unit": "元"
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q03",
+    "question": "员工公务出行住酒店房费超预算需要谁批准？",
+    "type": "lookup",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-travel-2026",
+        "page": 2,
+        "line_start": 2,
+        "line_end": 2
+      }
+    ],
+    "expected": {
+      "value": "财务负责人",
+      "unit": ""
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q04",
+    "question": "紧急情况需要改乘超额航班或高一档席别时，应当由谁事前批准？",
+    "type": "explain",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-travel-2026",
+        "page": 2,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "部门总监",
+      "unit": ""
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q05",
+    "question": "现行有效制度下，三线及其他城市的住宿费限额是多少元？",
+    "type": "lookup",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-travel-2026",
+        "page": 1,
+        "line_start": 8,
+        "line_end": 8
+      }
+    ],
+    "hard_negatives": [
+      {
+        "document_id": "pol-travel-2024",
+        "page": 1,
+        "line_start": 2,
+        "line_end": 2
+      }
+    ],
+    "expected": {
+      "value": "380",
+      "unit": "元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q06",
+    "question": "重大关联交易金额达到多少万元以上且占净资产 5% 以上必须提交股东大会审议？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-related-party-2026",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "3000",
+      "unit": "万元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q07",
+    "question": "日常关联交易满足什么条件时可以免予逐笔提交股东大会审议？",
+    "type": "explain",
+    "filters": {
+      "visibility": "public_shareholder",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-related-party-2026",
+        "page": 1,
+        "line_start": 4,
+        "line_end": 4
+      }
+    ],
+    "expected": {
+      "value": "年度预计额度",
+      "unit": ""
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q08",
+    "question": "2025年营业收入是多少千元？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "company": "ENT.SZ",
+      "year": "2025"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "disc-annual-2025",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "hard_negatives": [
+      {
+        "document_id": "disc-annual-2024",
+        "page": 1,
+        "line_start": 1,
+        "line_end": 5
+      }
+    ],
+    "expected": {
+      "value": "150000",
+      "unit": "千元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q09",
+    "question": "2025年营业收入相比2024年营业收入同比增长百分之多少？",
+    "type": "compare",
+    "filters": {
+      "visibility": "public_shareholder",
+      "company": "ENT.SZ",
+      "year": "2025"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "disc-annual-2025",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 4
+      }
+    ],
+    "expected": {
+      "value": "25",
+      "unit": "%"
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q10",
+    "question": "2025年研发费用占营业收入的比重是多少？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "company": "ENT.SZ",
+      "year": "2025"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "disc-annual-2025",
+        "page": 2,
+        "line_start": 2,
+        "line_end": 2
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "disc-annual-2025",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 5
+      }
+    ],
+    "expected": {
+      "value": "15%",
+      "unit": ""
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q11",
+    "question": "结合2025年末归母净资产和关联交易制度，提交董事会审议的 0.5% 净资产比例门槛折合多少千元？",
+    "type": "multihop",
+    "filters": {
+      "visibility": "public_shareholder",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "disc-annual-2025",
+        "page": 1,
+        "line_start": 7,
+        "line_end": 7
+      },
+      {
+        "document_id": "pol-related-party-2026",
+        "page": 1,
+        "line_start": 2,
+        "line_end": 2
+      }
+    ],
+    "expected": {
+      "value": "3000",
+      "unit": "千元"
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q12",
+    "question": "正式员工每月通讯补贴标准是多少元？",
+    "type": "lookup",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-compensation-2026",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "200",
+      "unit": "元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q13",
+    "question": "员工每月通讯补贴和加班餐补标准分别是多少？",
+    "type": "negative",
+    "filters": {
+      "visibility": "public_shareholder"
+    },
+    "gold_evidence": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q14",
+    "question": "现行三线城市出差住宿限额是多少元？",
+    "type": "negative",
+    "filters": {
+      "visibility": "public_shareholder"
+    },
+    "gold_evidence": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q15",
+    "question": "员工出差携宠托运补贴和新能源汽车购置补贴上限分别是多少？",
+    "type": "negative",
+    "gold_evidence": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "v2-q16",
+    "question": "2022年营业收入和研发费用分别是多少千元？",
+    "type": "negative",
+    "filters": {
+      "company": "ENT.SZ",
+      "year": "2022"
+    },
+    "gold_evidence": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q17",
+    "question": "2025年归属于母公司股东净利润是多少千元？",
+    "type": "negative",
+    "filters": {
+      "company": "NONE.SZ"
+    },
+    "gold_evidence": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "v2-q18",
+    "question": "相比2024旧版，2026现行制度把一线城市住宿标准每晚提高了多少元？",
+    "type": "compare",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "pol-travel-2026",
+        "page": 1,
+        "line_start": 6,
+        "line_end": 6
+      },
+      {
+        "document_id": "pol-travel-2024",
+        "page": 1,
+        "line_start": 2,
+        "line_end": 2
+      }
+    ],
+    "expected": {
+      "value": "200",
+      "unit": "元"
+    },
+    "split": "holdout"
+  }
+]

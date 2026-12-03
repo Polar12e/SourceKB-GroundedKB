@@ -8,8 +8,10 @@ without a corpus the API returns an empty result set rather than fake hits.
 from __future__ import annotations
 
 import os
+import threading
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -59,6 +61,7 @@ class SearchHit(BaseModel):
     channels: list[str] = Field(min_length=1)
     score: float
     matched_terms: list[str] = Field(default_factory=list)
+    source_url: str | None = None
 
 
 class SearchResponse(BaseModel):
@@ -86,11 +89,33 @@ class ReadResponse(BaseModel):
     category: str | None = None
     visibility: str | None = None
     lifecycle_status: str | None = None
+    source_url: str | None = None
+
+
+def _index_counts(active) -> tuple[int, int]:
+    pages = getattr(active, "pages", None)
+    docs = getattr(active, "documents", None)
+    if pages is None and hasattr(active, "channels"):
+        for _, sub, _ in active.channels:
+            if hasattr(sub, "pages"):
+                pages = sub.pages
+                break
+    return len(docs or {}), len(pages or {})
 
 
 def _default_index():
     config = load_config(os.getenv("RETRIEVAL_CONFIG"))
     channel = os.getenv("RETRIEVAL_CHANNEL") or str(config["default_channel"])
+
+    dsn = os.getenv("DATABASE_URL", "").strip()
+    if dsn:
+        from .pg_store import load_from_postgres
+
+        try:
+            pages, documents = load_from_postgres(dsn)
+        except Exception:
+            pages, documents = [], {}
+        return build_channel(channel, pages, documents, config)
 
     corpus = os.getenv("RETRIEVAL_CORPUS")
     pages = load_pages_jsonl(Path(corpus)) if corpus else []
@@ -102,12 +127,14 @@ def _default_index():
     return build_channel(channel, pages, documents, config)
 
 
-def create_app(index=None) -> FastAPI:
+def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAPI:
     """Build the app; tests inject an index, production reads the environment."""
 
-    active = index if index is not None else _default_index()
+    index_loader = loader or _default_index
+    active = index if index is not None else index_loader()
     application = FastAPI(title="GroundedKB Retrieval", version="0.1.0")
     application.state.index = active
+    application.state.lock = threading.RLock()
 
     @application.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -150,6 +177,38 @@ def create_app(index=None) -> FastAPI:
     def healthz() -> Health:
         return Health()
 
+    @application.get("/readyz", tags=["system"])
+    def readyz() -> dict[str, object]:
+        dsn = os.getenv("DATABASE_URL", "").strip()
+        if dsn:
+            from .pg_store import ping_postgres
+
+            try:
+                ping_postgres(dsn)
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=f"postgres unavailable: {exc}") from exc
+        with application.state.lock:
+            current = application.state.index
+            docs_count, pages_count = _index_counts(current)
+        return {
+            "status": "ready",
+            "service": "retrieval",
+            "documents": docs_count,
+            "pages": pages_count,
+        }
+
+    @application.post("/reload", tags=["system"])
+    def reload_index() -> dict[str, object]:
+        rebuilt = index_loader()
+        with application.state.lock:
+            application.state.index = rebuilt
+            docs_count, pages_count = _index_counts(rebuilt)
+        return {
+            "status": "reloaded",
+            "documents": docs_count,
+            "pages": pages_count,
+        }
+
     @application.post(
         "/search",
         response_model=SearchResponse,
@@ -157,8 +216,10 @@ def create_app(index=None) -> FastAPI:
         tags=["retrieval"],
     )
     def search(request: SearchRequest) -> SearchResponse:
+        with application.state.lock:
+            current = application.state.index
         try:
-            hits = active.search(
+            hits = current.search(
                 request.query,
                 top_k=request.top_k,
                 filters=request.filters,
@@ -186,7 +247,9 @@ def create_app(index=None) -> FastAPI:
                 detail="line_end must be >= line_start",
             )
 
-        page_reader = getattr(active, "page_text", None)
+        with application.state.lock:
+            current = application.state.index
+        page_reader = getattr(current, "page_text", None)
         raw_page = page_reader(request.document_id, request.page) if callable(page_reader) else ""
         lines = page_lines(raw_page)
         if not lines:
@@ -209,7 +272,7 @@ def create_app(index=None) -> FastAPI:
             f"{number}: {line}"
             for number, line in enumerate(slice_lines, start=start)
         )
-        documents = getattr(active, "documents", {}) or {}
+        documents = getattr(current, "documents", {}) or {}
         meta = documents.get(request.document_id)
         return ReadResponse(
             document_id=request.document_id,
@@ -223,6 +286,7 @@ def create_app(index=None) -> FastAPI:
             category=(meta.category or None) if meta is not None else None,
             visibility=(meta.visibility or None) if meta is not None else None,
             lifecycle_status=(meta.lifecycle_status or None) if meta is not None else None,
+            source_url=(meta.source_url or None) if meta is not None else None,
         )
 
     return application

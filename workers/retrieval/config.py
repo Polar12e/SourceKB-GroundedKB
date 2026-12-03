@@ -90,6 +90,7 @@ class ChannelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     profile: str | None = None
+    domain_profiles: dict[str, str] = Field(default_factory=dict)
     provider: Literal["lsa", "openai"] | None = None
     dim: int | None = Field(default=None, gt=0)
     model: str | None = None
@@ -154,6 +155,12 @@ class RetrievalConfig(BaseModel):
         expanded = self.channels.get("expanded")
         if expanded and expanded.profile and expanded.profile not in self.profiles:
             raise ValueError("expanded.profile must reference a configured profile")
+        if expanded:
+            for domain_name, profile_name in expanded.domain_profiles.items():
+                if profile_name not in self.profiles:
+                    raise ValueError(
+                        f"expanded.domain_profiles[{domain_name}] must reference a configured profile"
+                    )
 
         dense = self.channels.get("dense")
         if dense is not None:

@@ -1,9 +1,9 @@
 # 高保真知识库（GroundedKB）
 
 > **面向企业内部的高保真知识库平台**：服务**股东信息披露查询**、**企业内部政策查找**与**内部透明平台**
-> 技术栈：Go（控制面与多工具协调）+ Python（解析、检索与评测）
-> 状态：M1.5 → M2 演进中（2026-12-01）
-> 已落地：**Gateway → 多工具 Agent（`search`/`read_page`/`calc`）→ Retrieval（`/search` + `/read` + 双模式切分）→ Model Gateway（DeepSeek）** 本地链路；`ingest` 持久化、政策/负例评测集、Web UI 仍在后续。
+> 技术栈：Go（控制面、异步入库协调与多工具编排）+ Python（解析、检索与评测）+ PostgreSQL/`pgvector`
+> 状态：M2 演进中（2026-12-01）
+> 已落地：**Gateway → Ingest（异步队列 + SHA-256 幂等 + 单库 PostgreSQL）/ 多工具 Agent（`search`/`read_page`/`calc` + `agent_traces`）/ Parser（PDF + Markdown/文本）/ Retrieval（`/search` + `/read` + `/reload` + 双模式切分）/ Model Gateway（DeepSeek）**；DOCX 解析与 Web UI 仍在后续。
 
 ---
 
@@ -104,26 +104,27 @@ grounded-kb/
 │  ├─ schemas/
 │  └─ examples/
 ├─ services/                  # Go 服务（负责协调与服务边界）
-│  ├─ gateway/                # /healthz + /search + /ask 反代 + 请求追踪
-│  ├─ ingest/                 # 健康检查骨架（待接入存储与异步任务）
-│  ├─ agent/                  # /ask 多工具编排（search/read_page/calc）+ 校验/回退
+│  ├─ gateway/                # /healthz + /documents + /search + /ask 反代 + 请求追踪
+│  ├─ ingest/                 # /readyz + /documents 异步上传/队列/幂等入库（PostgreSQL）
+│  ├─ agent/                  # /ask 多工具编排（search/read_page/calc）+ 校验/回退 + trace 落库
 │  └─ model-gateway/          # /v1/chat/completions（DeepSeek，默认关闭）
-├─ internal/                  # Go 共享包：config/health/httpserver/service/proxy/agent/modelgateway
+├─ internal/                  # Go 共享包：config/health/httpserver/service/proxy/store/ingest/agent/modelgateway
 ├─ workers/                   # Python worker
-│  ├─ retrieval/              # 四通路 + /search + /read + 双模式切分 + 企业元数据过滤
+│  ├─ retrieval/              # 四通路 + /search + /read + /reload + Postgres 加载 + 企业元数据过滤
 │  ├─ embedding/              # LSA / OpenAI-compatible
-│  └─ parser/                 # PDF 解析 + 可选 OCR（后续扩 DOCX/Markdown）
-├─ eval/                      # dataset / runner / reports
+│  └─ parser/                 # PDF + OCR + Markdown/文本解析（含 FastAPI /parse 服务）
+├─ eval/                      # dataset / runner / reports（含检索与 /ask 答案级评测）
 ├─ core/                      # 共享文本/名词表/算法
 ├─ domains/
-│  └─ finance/                # 财务/股东披露垂直配置（terms.json；后续补 policy 域）
+│  ├─ finance/                # 财务/股东披露垂直配置（terms.json + 报表先验）
+│  └─ policy/                 # 企业内部制度/治理词表（terms.json）
 ├─ deploy/                    # Compose + Dockerfile
 │  ├─ compose.yaml
 │  └─ docker/go-service.Dockerfile
 └─ tests/e2e/                 # 黑盒系统测试
 ```
 
-当前可运行的是：Python retrieval（四通路 + `/search` / `/read` + 简繁归一 + `page_lines`/`section_clauses` 双模式切分 + 财务与企业治理过滤）、Go gateway/agent/model-gateway 本地切片（含多工具 `search_knowledge_base`/`read_page`/`calc` 循环与结构化 `ask trace`）、10 文档语料、Midea 10 题与跨文档 40 题评测，以及默认关闭的 DeepSeek 回答路径。ingest 持久化入库、多格式（DOCX/MD）解析、政策/负例评测集、Web UI 仍在后续。
+当前可运行的是：Python retrieval（四通路 + `/search` / `/read` + `/reload` + Postgres/离线 JSONL 双加载 + `page_lines`/`section_clauses` 双模式切分 + 企业元数据过滤）、Python parser（`/parse` 支持 PDF/Markdown/纯文本）、Go gateway/ingest/agent/model-gateway 全链路（含 SHA-256 幂等异步入库、`search_knowledge_base`/`read_page`/`calc` 工具环与结构化 `ask trace`）、10 文档语料、Midea 10 题与跨文档 40 题评测，以及默认关闭的 DeepSeek 回答路径。DOCX 解析与 Web UI 仍在后续。
 
 ---
 
@@ -145,17 +146,19 @@ grounded-kb/
 - [x] 跨文档 40 题 A/B：chunk 级 + 尺度无关 prior 后 expanded 0.875 / hybrid 0.850，默认保持 expanded
 - [x] 10 文档本地语料：PDF parser + manifest + 页级 JSONL（含 Xiaomi 3 份 OCR）
 - [x] 契约 v0 草案：13 个 JSON Schema + OpenAPI（待评审冻结）
-- [x] Compose + Dockerfile（已修复 `config/` 复制与 `PyYAML` 依赖；`config` 校验通过，待实机 `up --build` 验证）
+- [x] Compose + Dockerfile（已支持 `postgres` + `parser` + `retrieval` + `ingest` + `gateway` + `agent` + `model-gateway` 全栈实机启动与健康检查）
 - [x] CI 骨架
-- [x] 95 个 Python 测试 + 35 个 Go 顶层测试（含子测试共 45 PASS，race 检测通过）
+- [x] 106 个 Python 测试 + 全量 Go `-race` 测试通过
 - [x] 16 条黑盒系统测试：retrieval（`/search` + `/read`）/ agent / gateway / model-gateway + 错误契约
+- [x] 端到端 `/ask` 答案级与拒答评测：`eval/run_answer.py` + `enterprise_kb_v1`（政策/治理/披露/可见性隔离/拒答/calc 计算）
 - [x] 多工具 Agent + LLM 路径：DeepSeek `deepseek-chat` + `search_knowledge_base` / `read_page` / `calc` 工具环 + 校验/回退 + 结构化 `ask trace`
 - [x] 拒答与冲突四态：`ok`（LLM 生成或回退抽取式）/ `insufficient_evidence` / `unverified` / `conflicting_evidence`；无证据不调模型
 - [x] 引用与数值 verifier：支持 `chunk_id` 与 `read:...` 证据引用、单位换算（×100）、中文数字年份折叠（`二零二六年` ↔ `2026年`）及 `calc` 工具计算结果落地校验
 - [ ] 契约 v0 评审冻结（含观察真实 Agent 准确度/性能后决定是否外露元字段）
-- [ ] 内部政策/治理多格式解析（DOCX / Markdown）与政策 + 负例混合评测集
-- [ ] 第一个 ingest pipeline（收敛向单 PostgreSQL / `pgvector` + 文档级原子更新）
-- [ ] LLM 质量评测与拒答指标（abstention precision/recall、false-answer rate）
+- [x] Parser 格式清洗 + 原点锚 + 原子块保护（去重复页眉页脚与零宽噪声、记录 `char_start..char_end` 与 PDF 归一化 `bbox`、保护 Markdown 表格/代码块不被切碎）与 `policy` 域词表分离
+- [x] 原文链接与轻量阅读高亮视图：`documents.source_url`、`citation.url`、`GET /documents/{id}/file`（Range 支持）与 `GET /documents/{id}/view`（页内行高亮 + 原点坐标标注）
+- [x] 第一个 ingest pipeline（单 PostgreSQL / `pgvector`：`POST/GET /documents`、`queued -> parsing -> indexing -> ready/failed`、`sha256` 幂等、`POST /reload` 热加载与 `agent_traces` 落库）
+- [ ] 真实全量语料 LLM 质量评测与拒答回归（`eval/run_answer.py` 框架已落地）
 - [ ] 默认开启 LLM（`.env.example` 默认 `LLM_ENABLED=false`）
 - [ ] Web UI（HTTP API 基础已可用）
 
@@ -276,14 +279,28 @@ curl -X POST http://127.0.0.1:8081/search \
   -d '{"query":"2025年营业收入","top_k":3,"filters":{"company":"688981.SH"}}'
 ```
 
-### 6.4 Compose
+### 6.4 Compose（含 PostgreSQL / pgvector + Ingest + Parser）
 
 ```bash
 docker compose -f deploy/compose.yaml config
-docker compose -f deploy/compose.yaml up --build
+docker compose --env-file .env -f deploy/compose.yaml up -d --build
 ```
 
-Retrieval 容器挂载 `../data:/data:ro`，读取 `/data/private/corpus/pages.jsonl` 与 `/data/manifests/documents.json`（本地可执行 `docker compose -f deploy/compose.yaml up --build` 验证容器链路）。
+Compose 启动 `postgres`（`pgvector/pgvector:pg16`）、`parser`（`:8085`）、`retrieval`（`:8081`）、`ingest`（`:8082`）、`gateway`（`:8080`）、`agent`（`:8083`）与 `model-gateway`（内部 `:8084`）：
+
+- 上传新文档（Markdown / TXT / PDF）：`POST http://127.0.0.1:8080/documents`（返回 `202` 与 `document_id`，后台异步 `queued -> parsing -> indexing -> ready` 并触发 `retrieval` 热重载）；
+- 导入已有 `pages.jsonl` + `documents.json` 语料到 Postgres：
+
+```bash
+DATABASE_URL=postgres://grounded:grounded@127.0.0.1:5432/grounded_kb?sslmode=disable \
+  .venv/bin/python scripts/seed_postgres.py \
+  --corpus data/private/corpus/pages.jsonl \
+  --manifest data/manifests/documents.json
+
+curl -X POST http://127.0.0.1:8081/reload
+```
+
+未设置 `DATABASE_URL` 时，`retrieval` 与所有离线测试/评测脚本继续直接读取 `RETRIEVAL_CORPUS` / `RETRIEVAL_MANIFEST`，不依赖 Postgres。更多说明见 [deploy/README.md](deploy/README.md)。
 
 ### 6.5 评测
 
@@ -291,6 +308,7 @@ Retrieval 容器挂载 `../data:/data:ro`，读取 `/data/private/corpus/pages.j
 make eval          # Midea 10 题
 make eval-ab       # Midea 四通路 A/B
 make eval-crossdoc # 跨文档 40 题，按 company/split 分组
+make eval-ask      # 端到端 /ask 企业知识库答案级与拒答评测（fixture）
 make check-all     # Go + Python + contracts + compose config
 make test-system   # 16 条黑盒系统测试（fixture）
 ```
@@ -312,6 +330,7 @@ Midea baseline：**Hit@4=1.000 / Recall@4=0.975 / MRR=1.000**。跨文档结论�
 | 文档 | 内容 |
 |---|---|
 | [HANDOVER.md](HANDOVER.md) | 交接状态、决策、风险、里程碑 |
+| [docs/milestone-settlement-2026-12.md](docs/milestone-settlement-2026-12.md) | M0 → M2 短期项目结算报告（含 `v1`/`v2` 评测基准、实盘验收与遗留项） |
 | [docs/task-log.md](docs/task-log.md) | 任务 backlog、会话记录、偏差与决策 |
 | [docs/architecture.md](docs/architecture.md) | 服务边界、契约、数据流 |
 | [docs/flowcharts.md](docs/flowcharts.md) | 九张流程图：启动、运行时序、系统全景、`/ask` 三态、语料、检索、评测、交付、简历一页图；图片在 [docs/diagrams/](docs/diagrams/) |

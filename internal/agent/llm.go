@@ -348,6 +348,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 			LineStart:  item.LineStart,
 			LineEnd:    item.LineEnd,
 			Quote:      truncateRunes(item.Text, 2000),
+			URL:        h.buildCitationURL(item.DocumentID, item.SourceURL, item.Page, item.LineStart, item.LineEnd),
 		})
 	}
 	if citations == nil {

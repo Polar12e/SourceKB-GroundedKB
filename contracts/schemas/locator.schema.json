@@ -22,6 +22,14 @@
     "section": {
       "type": "string",
       "minLength": 1
+    },
+    "char_start": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "char_end": {
+      "type": "integer",
+      "minimum": 0
     }
   }
 }

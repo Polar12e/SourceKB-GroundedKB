@@ -1,12 +1,16 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+
+	"grounded-kb.local/internal/store"
 )
 
 func TestHandlerReturnsExtractiveAnswer(t *testing.T) {
@@ -615,5 +619,75 @@ func TestEvalExpression(t *testing.T) {
 	}
 	if _, err := evalExpression("1 + bad"); err == nil {
 		t.Fatal("expected invalid token error")
+	}
+}
+
+type fakeTraceRecorder struct {
+	traces []store.AgentTrace
+	err    error
+}
+
+func (f *fakeTraceRecorder) RecordAgentTrace(_ context.Context, trace store.AgentTrace) error {
+	f.traces = append(f.traces, trace)
+	return f.err
+}
+
+func TestHandlerRecordsTraceWithoutFailingOnTraceError(t *testing.T) {
+	retrieval := retrievalWithHit(t)
+	defer retrieval.Close()
+
+	recorder := &fakeTraceRecorder{err: errors.New("db write timeout")}
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.WithTraceRecorder(recorder)
+
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"营业收入是多少？"}`))
+	request.Header.Set("X-Request-ID", "trace-record-test")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.Code)
+	}
+	if len(recorder.traces) != 1 {
+		t.Fatalf("recorded traces = %d, want 1", len(recorder.traces))
+	}
+	got := recorder.traces[0]
+	if got.TraceID != "trace-record-test" || got.Outcome != "extractive" || got.Status != "ok" || got.CitationsCount != 1 {
+		t.Fatalf("unexpected trace: %+v", got)
+	}
+}
+
+func TestHandlerPopulatesDeterministicCitationURLs(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"c1","document_id":"pol-1","text":"第一条 限额 650 元","anchor_text":"第一条 限额 650 元","locator":{"page":3,"line_start":1,"line_end":2},"anchor":{"line_start":2,"line_end":2},"channels":["expanded"],"score":2.5,"matched_terms":["限额"]},{"chunk_id":"c2","document_id":"ext-1","text":"第二条 公告","anchor_text":"第二条 公告","locator":{"page":5,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":1.5,"source_url":"https://example.com/filing.pdf","matched_terms":["公告"]}]}`))
+	}))
+	defer retrieval.Close()
+
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.WithPublicBaseURL("http://127.0.0.1:8080")
+
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"限额是多少？"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Citations) != 2 {
+		t.Fatalf("citations = %+v", body.Citations)
+	}
+	if body.Citations[0].URL != "http://127.0.0.1:8080/documents/pol-1/view?page=3&line_start=2&line_end=2#L2" {
+		t.Fatalf("uploaded citation URL = %q", body.Citations[0].URL)
+	}
+	if body.Citations[1].URL != "https://example.com/filing.pdf#page=5" {
+		t.Fatalf("external PDF citation URL = %q", body.Citations[1].URL)
 	}
 }

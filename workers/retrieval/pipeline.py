@@ -99,9 +99,15 @@ def build_channel(
             if profile_name
             else None
         )
+        raw_domain_profiles = settings.get("domain_profiles") or {}
+        domain_profiles = {
+            str(domain_key).lower(): profile_from_config(config, str(prof_name))
+            for domain_key, prof_name in raw_domain_profiles.items()
+        }
         return BM25Index.from_pages(
             pages,
             profile=profile,
+            domain_profiles=domain_profiles,
             channel_name="expanded",
             **common,
         )

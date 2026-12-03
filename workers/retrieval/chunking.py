@@ -28,6 +28,8 @@ POLICY_DOC_TYPES = frozenset({"policy", "governance", "charter", "regulation", "
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _CHAPTER_HEADING = re.compile(r"^第[一二三四五六七八九十百千0-9]+[章篇节](?:[\s、:：].*|\s*)$")
 _CLAUSE_HEADING = re.compile(r"^第[一二三四五六七八九十百千0-9]+[条款](?:[\s、:：].*|\s*)$")
+_TABLE_ROW = re.compile(r"^\|.*\|$")
+_FENCE_OPEN = re.compile(r"^(```|~~~)")
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,74 @@ class Chunk:
     line_end: int
     section: str | None = None
     index_text: str | None = None
+    char_start: int = 0
+    char_end: int = 0
+
+
+def line_char_spans(text: str) -> dict[int, tuple[int, int]]:
+    """Map 1-based non-empty line numbers (matching ``page_lines``) to char spans in ``text``."""
+
+    spans: dict[int, tuple[int, int]] = {}
+    cursor = 0
+    line_no = 0
+    for raw_line in text.splitlines(keepends=True):
+        stripped = raw_line.strip()
+        line_len = len(raw_line)
+        if stripped:
+            line_no += 1
+            leading = len(raw_line) - len(raw_line.lstrip())
+            start = cursor + leading
+            spans[line_no] = (start, start + len(stripped))
+        cursor += line_len
+    return spans
+
+
+def _split_protected_units(
+    lines: list[str],
+    max_atomic_chars: int,
+) -> list[tuple[list[tuple[int, str]], bool]]:
+    """Group Markdown fenced code blocks and multi-line tables as atomic units."""
+
+    units: list[tuple[list[tuple[int, str]], bool]] = []
+    idx = 0
+    total = len(lines)
+    while idx < total:
+        line = lines[idx]
+        fence = _FENCE_OPEN.match(line)
+        if fence:
+            marker = fence.group(1)
+            block = [(idx + 1, line)]
+            block_len = len(line)
+            j = idx + 1
+            closed = False
+            while j < total and block_len + 1 + len(lines[j]) <= max_atomic_chars:
+                block.append((j + 1, lines[j]))
+                block_len += 1 + len(lines[j])
+                if lines[j].startswith(marker):
+                    j += 1
+                    closed = True
+                    break
+                j += 1
+            if closed and len(block) >= 2:
+                units.append((block, True))
+                idx = j
+                continue
+
+        if _TABLE_ROW.match(line) and idx + 1 < total and _TABLE_ROW.match(lines[idx + 1]):
+            block = [(idx + 1, line)]
+            block_len = len(line)
+            j = idx + 1
+            while j < total and _TABLE_ROW.match(lines[j]) and block_len + 1 + len(lines[j]) <= max_atomic_chars:
+                block.append((j + 1, lines[j]))
+                block_len += 1 + len(lines[j])
+                j += 1
+            units.append((block, True))
+            idx = j
+            continue
+
+        units.append(([(idx + 1, line)], False))
+        idx += 1
+    return units
 
 
 def chunk_page_spans(
@@ -62,27 +132,38 @@ def chunk_page_spans(
     """Split a page into line-aware ``(text, line_start, line_end)`` chunks."""
 
     lines = page_lines(text)
+    if not lines:
+        return []
+    max_atomic = max(size * 4, 1600)
+    units = _split_protected_units(lines, max_atomic)
     chunks: list[tuple[str, int, int]] = []
     current: list[tuple[int, str]] = []
     length = 0
+    prev_protected = False
 
-    for number, line in enumerate(lines, start=1):
-        if current and length + len(line) > size:
+    for block, is_protected in units:
+        block_len = sum(len(item[1]) for item in block)
+        if current and length + block_len > size:
             chunks.append(
                 ("\n".join(line_text for _, line_text in current), current[0][0], current[-1][0])
             )
-            tail: list[tuple[int, str]] = []
-            tail_length = 0
-            for previous in reversed(current):
-                if tail_length + len(previous[1]) > overlap:
-                    break
-                tail.insert(0, previous)
-                tail_length += len(previous[1])
-            current = tail
-            length = tail_length
+            if is_protected or prev_protected:
+                current = []
+                length = 0
+            else:
+                tail: list[tuple[int, str]] = []
+                tail_length = 0
+                for previous in reversed(current):
+                    if tail_length + len(previous[1]) > overlap:
+                        break
+                    tail.insert(0, previous)
+                    tail_length += len(previous[1])
+                current = tail
+                length = tail_length
 
-        current.append((number, line))
-        length += len(line)
+        current.extend(block)
+        length += block_len
+        prev_protected = is_protected
 
     if current:
         chunks.append(
@@ -121,11 +202,13 @@ def chunk_section_spans(
     if not lines:
         return []
 
+    units = _split_protected_units(lines, max(size * 4, 1600))
     spans: list[tuple[str, int, int, str | None, str | None]] = []
     heading_stack: list[tuple[int, str]] = []
     current: list[tuple[int, str]] = []
     length = 0
     current_section: str | None = None
+    prev_protected = False
 
     def flush() -> None:
         nonlocal current, length
@@ -145,31 +228,35 @@ def chunk_section_spans(
         current = []
         length = 0
 
-    for number, line in enumerate(lines, start=1):
-        heading = _heading_level_and_title(line)
-        if heading is not None:
-            level, title, is_clause = heading
-            flush()
-            while heading_stack and heading_stack[-1][0] >= level:
-                heading_stack.pop()
-            if not is_clause:
-                heading_stack.append((level, title))
-                current_section = " > ".join(item[1] for item in heading_stack) or None
-            else:
-                parts = [item[1] for item in heading_stack]
-                clause_prefix = title[:32].strip()
-                if clause_prefix:
-                    parts.append(clause_prefix)
-                current_section = " > ".join(parts) or None
-            current.append((number, line))
-            length = len(line)
-            continue
+    for block, is_protected in units:
+        if not is_protected and len(block) == 1:
+            number, line = block[0]
+            heading = _heading_level_and_title(line)
+            if heading is not None:
+                level, title, is_clause = heading
+                flush()
+                while heading_stack and heading_stack[-1][0] >= level:
+                    heading_stack.pop()
+                if not is_clause:
+                    heading_stack.append((level, title))
+                    current_section = " > ".join(item[1] for item in heading_stack) or None
+                else:
+                    parts = [item[1] for item in heading_stack]
+                    clause_prefix = title[:32].strip()
+                    if clause_prefix:
+                        parts.append(clause_prefix)
+                    current_section = " > ".join(parts) or None
+                current.append((number, line))
+                length = len(line)
+                prev_protected = False
+                continue
 
+        block_text = "\n".join(item[1] for item in block)
         sep = 1 if current else 0
-        if current and length + sep + len(line) > size:
+        if current and length + sep + len(block_text) > size:
             prev_lines = list(current)
             flush()
-            if overlap > 0:
+            if overlap > 0 and not is_protected and not prev_protected:
                 tail: list[tuple[int, str]] = []
                 tail_len = 0
                 for previous in reversed(prev_lines):
@@ -184,8 +271,9 @@ def chunk_section_spans(
             else:
                 sep = 0
 
-        current.append((number, line))
-        length += sep + len(line)
+        current.extend(block)
+        length += sep + len(block_text)
+        prev_protected = is_protected
 
     flush()
     return spans
@@ -235,8 +323,11 @@ def chunk_pages(
                     page.text, size=size, overlap=overlap
                 )
             ]
+        char_map = line_char_spans(page.text)
         for index, (piece, line_start, line_end, section, idx_text) in enumerate(raw_spans):
             if piece.strip():
+                char_start = char_map.get(line_start, (0, 0))[0]
+                char_end = char_map.get(line_end, (0, 0))[1]
                 chunks.append(
                     Chunk(
                         chunk_id=make_chunk_id(page.document_id, page.page, index),
@@ -248,6 +339,8 @@ def chunk_pages(
                         line_end=line_end,
                         section=section,
                         index_text=idx_text,
+                        char_start=char_start,
+                        char_end=char_end,
                     )
                 )
     return chunks

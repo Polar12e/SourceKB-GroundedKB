@@ -3,9 +3,9 @@
 > 项目名：高保真知识库（GroundedKB）
 > 定位：面向企业内部的知识库平台，服务股东披露查询、内部政策查找与内部透明平台
 > 技术栈：Go（协调编排与多工具 Agent）+ Python（解析、检索与评测）
-> 状态：**M1.5 → M2 演进中；多工具可读页 Agent、双模式切分（报表/政策）、企业治理过滤与结构化 trace 已落地；持久化 ingest 与政策/负例评测集待补**
+> 状态：**M2 在线闭环已落地并完成短期结算（详见 [docs/milestone-settlement-2026-12.md](docs/milestone-settlement-2026-12.md)）：Go/Python 7 容器全栈在线、Postgres/pgvector 单库入库、格式清洗与原点锚、可点击引用链接、以及 `enterprise_kb_v1` (13/13 LLM) 与 `enterprise_kb_v2` (17/18 LLM) 评测完成；后续重点为真 Embedding+pgvector 检索、DOCX 解析与 Web UI**
 > 创建日期：2026-11-18
-> 更新日期：2026-12-01
+> 更新日期：2026-12-03
 
 ---
 

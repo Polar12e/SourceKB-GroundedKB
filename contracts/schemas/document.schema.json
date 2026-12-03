@@ -30,13 +30,33 @@
       "type": "string",
       "minLength": 1
     },
+    "category": {
+      "type": "string",
+      "minLength": 1
+    },
+    "visibility": {
+      "type": "string",
+      "minLength": 1
+    },
+    "lifecycle_status": {
+      "type": "string",
+      "minLength": 1
+    },
+    "effective_date": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_url": {
+      "type": "string",
+      "minLength": 1
+    },
     "sha256": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
     },
     "page_count": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 0
     },
     "status": {
       "enum": ["queued", "parsing", "indexing", "ready", "failed"]

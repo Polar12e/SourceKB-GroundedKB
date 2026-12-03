@@ -59,6 +59,7 @@ class SearchHit:
     anchor_end: int | None = None
     anchor_text: str | None = None
     section: str | None = None
+    source_url: str | None = None
 
     @property
     def channel(self) -> str:
@@ -76,7 +77,7 @@ class SearchHit:
         }
         if self.section:
             locator["section"] = self.section
-        return {
+        payload: dict[str, object] = {
             "chunk_id": self.chunk_id,
             "document_id": self.document_id,
             "text": self.text,
@@ -90,6 +91,9 @@ class SearchHit:
             "score": self.score,
             "matched_terms": list(self.matched_terms),
         }
+        if self.source_url:
+            payload["source_url"] = self.source_url
+        return payload
 
 
 class BM25Index:
@@ -103,6 +107,7 @@ class BM25Index:
         k1: float = BM25_K1,
         b: float = BM25_B,
         profile: QueryProfile | None = None,
+        domain_profiles: Mapping[str, QueryProfile] | None = None,
         documents: Mapping[str, DocumentMeta] | None = None,
         window_radius: int = WINDOW_RADIUS,
         window_max_chars: int = WINDOW_MAX_CHARS,
@@ -117,6 +122,7 @@ class BM25Index:
         self.k1 = k1
         self.b = b
         self.profile = profile
+        self.domain_profiles = dict(domain_profiles or {})
         self.documents = dict(documents or {})
         self.window_radius = window_radius
         self.window_max_chars = window_max_chars
@@ -145,6 +151,7 @@ class BM25Index:
         k1: float = BM25_K1,
         b: float = BM25_B,
         profile: QueryProfile | None = None,
+        domain_profiles: Mapping[str, QueryProfile] | None = None,
         documents: Mapping[str, DocumentMeta] | None = None,
         window_radius: int = WINDOW_RADIUS,
         window_max_chars: int = WINDOW_MAX_CHARS,
@@ -170,6 +177,7 @@ class BM25Index:
             k1=k1,
             b=b,
             profile=profile,
+            domain_profiles=domain_profiles,
             documents=documents,
             window_radius=window_radius,
             window_max_chars=window_max_chars,
@@ -187,12 +195,37 @@ class BM25Index:
             return 0.0
         return sum(1 for term in terms if term in self.idf) / len(terms)
 
-    def weighted_terms(self, query: str) -> dict[str, float]:
-        weights: dict[str, float] = {term: 1.0 for term in tokenize(query)}
+    def _profiles_for_query(self, filters: Mapping[str, str] | None = None) -> list[QueryProfile]:
+        if filters and self.domain_profiles:
+            for field in ("category", "doc_type"):
+                val = str(filters.get(field, "")).strip().lower()
+                if val and val in self.domain_profiles:
+                    return [self.domain_profiles[val]]
+            if str(filters.get("category", "")).strip() or str(filters.get("doc_type", "")).strip():
+                return [self.profile] if self.profile is not None else []
+        profiles: list[QueryProfile] = []
         if self.profile is not None:
-            for term, weight in self.profile.expanded_terms(
-                query, coverage=self.coverage(query)
-            ).items():
+            profiles.append(self.profile)
+        seen_ids = {id(p) for p in profiles}
+        for profile in self.domain_profiles.values():
+            if id(profile) not in seen_ids:
+                profiles.append(profile)
+                seen_ids.add(id(profile))
+        return profiles
+
+    def _profile_for_document(self, document_id: str) -> QueryProfile | None:
+        meta = self.documents.get(document_id)
+        if meta is not None and self.domain_profiles:
+            for key in (meta.category.lower(), meta.doc_type.lower()):
+                if key and key in self.domain_profiles:
+                    return self.domain_profiles[key]
+        return self.profile
+
+    def weighted_terms(self, query: str, filters: Mapping[str, str] | None = None) -> dict[str, float]:
+        weights: dict[str, float] = {term: 1.0 for term in tokenize(query)}
+        cov = self.coverage(query)
+        for profile in self._profiles_for_query(filters):
+            for term, weight in profile.expanded_terms(query, coverage=cov).items():
                 weights[term] = max(weights.get(term, 0.0), weight)
         return weights
 
@@ -209,7 +242,7 @@ class BM25Index:
         if not query.strip() or not self.chunks:
             return []
 
-        weights = self.weighted_terms(query)
+        weights = self.weighted_terms(query, active_filters)
         if not weights:
             return []
 
@@ -242,8 +275,9 @@ class BM25Index:
         ranked: list[tuple[float, int]] = []
         for score, index in scored:
             chunk = self.chunks[index]
-            if self.profile is not None:
-                prior = self.profile.page_prior(
+            doc_profile = self._profile_for_document(chunk.document_id)
+            if doc_profile is not None:
+                prior = doc_profile.page_prior(
                     query, self.page_text(chunk.document_id, chunk.page)
                 )
                 if prior:
@@ -275,6 +309,7 @@ class BM25Index:
             )
             chunk_terms = set(self.tokens[index])
             matched = tuple(term for term in weights if term in chunk_terms)
+            meta = self.documents.get(chunk.document_id)
             hits.append(
                 SearchHit(
                     chunk_id=chunk.chunk_id,
@@ -287,6 +322,7 @@ class BM25Index:
                     anchor_end=chunk.line_end,
                     anchor_text=chunk.text,
                     section=chunk.section,
+                    source_url=(meta.source_url or None) if meta is not None else None,
                     score=score,
                     matched_terms=matched,
                     channels=(self.channel_name,),

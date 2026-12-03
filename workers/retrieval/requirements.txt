@@ -4,3 +4,5 @@ pydantic==2.14.3
 uvicorn==0.54.0
 zhconv>=1.4,<2
 numpy>=2,<3
+psycopg[binary]>=3.2,<4
+pgvector>=0.3,<1

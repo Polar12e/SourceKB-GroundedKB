@@ -19,6 +19,7 @@ class DocumentMeta:
     visibility: str = ""
     lifecycle_status: str = ""
     effective_date: str = ""
+    source_url: str = ""
 
 
 def load_documents_manifest(path: str | Path) -> dict[str, DocumentMeta]:
@@ -44,5 +45,6 @@ def load_documents_manifest(path: str | Path) -> dict[str, DocumentMeta]:
             visibility=str(entry.get("visibility", "")),
             lifecycle_status=str(entry.get("lifecycle_status", "")),
             effective_date=str(entry.get("effective_date", "")),
+            source_url=str(entry.get("source_url", "")),
         )
     return documents

@@ -26,6 +26,9 @@ Retrieval benchmark 与评测入口。
 | 文件 | 内容 |
 |---|---|
 | `datasets/finance_midea_v1.json` | 10 条 Midea 2024 EvalCase（q01–q10），page/line Gold Evidence |
+| `datasets/finance_crossdoc_v1.json` | 40 条跨文档 EvalCase（美的/腾讯/中芯），含 `acceptable_evidence` 与 `hard_negatives` |
+| `datasets/enterprise_kb_v1.json` | 13 条企业知识库样例 EvalCase（内部政策、公司章程、财务披露、可见性隔离与 `negative` 拒答），配合 `eval/fixtures/enterprise_*` 使用 |
+| `datasets/enterprise_kb_v2.json` | 18 条 M2 进阶 EvalCase（多行表格原子切分、口语政策词表、新旧版本隔离、跨文档/同比增长 `calc` 计算与诱饵负例拒答），配合 `eval/fixtures/enterprise_v2_*` 使用 |
 
 ## 运行
 
@@ -56,7 +59,23 @@ make eval-ab
 make eval-crossdoc
 ```
 
-40 题、7 份高质文档、按 company/split 分组；报告见 [reports/channels_crossdoc_v1.md](reports/channels_crossdoc_v1.md)。当前没有通道通过默认切换门槛，默认保持 `expanded`。
+40 题、10 份文档（2201 页）、按 company/split 分组；报告见 [reports/channels_crossdoc_v1.md](reports/channels_crossdoc_v1.md)。当前没有通道通过默认切换门槛，默认保持 `expanded`。
+
+## 端到端 `/ask` 答案级与拒答评测
+
+```bash
+make eval-ask                                  # 离线抽取式基线（13 题 v1 样例）
+make eval-ask-v2                               # 离线抽取式基线（18 题 v2 进阶样例）
+set -a && . ./.env && set +a && \
+  .venv/bin/python -m eval.run_answer --llm \
+  --cases eval/datasets/enterprise_kb_v2.json \
+  --corpus eval/fixtures/enterprise_v2_pages.jsonl \
+  --manifest eval/fixtures/enterprise_v2_documents.json \
+  --out eval-results/answer_enterprise_v2_llm.md \
+  --json-out eval-results/answer_enterprise_v2_llm.json
+```
+
+输出 `EvalResult`（`citation_precision` / `citation_recall` / `faithfulness` / `abstention` / `false_answer_rate` / `p50`/`p95` 延迟）并写入 `eval-results/answer_enterprise_v1.*`。
 
 ## 指标
 

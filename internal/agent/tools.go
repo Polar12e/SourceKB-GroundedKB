@@ -21,6 +21,7 @@ type evidenceItem struct {
 	LineStart  int
 	LineEnd    int
 	Text       string
+	SourceURL  string
 }
 
 type evidencePool struct {
@@ -54,6 +55,7 @@ func (p *evidencePool) addHit(hit searchHit) {
 		LineStart:  hit.Anchor.LineStart,
 		LineEnd:    hit.Anchor.LineEnd,
 		Text:       strings.TrimSpace(hit.AnchorText),
+		SourceURL:  hit.SourceURL,
 	}
 	if _, exists := p.byID[item.ID]; !exists {
 		p.order = append(p.order, item.ID)
@@ -70,6 +72,7 @@ func (p *evidencePool) addRead(resp readResponse) string {
 		LineStart:  resp.LineStart,
 		LineEnd:    resp.LineEnd,
 		Text:       strings.TrimSpace(resp.Text),
+		SourceURL:  resp.SourceURL,
 	}
 	if _, exists := p.byID[id]; !exists {
 		p.order = append(p.order, id)
@@ -103,6 +106,7 @@ type readResponse struct {
 	Category        string `json:"category,omitempty"`
 	Visibility      string `json:"visibility,omitempty"`
 	LifecycleStatus string `json:"lifecycle_status,omitempty"`
+	SourceURL       string `json:"source_url,omitempty"`
 }
 
 type toolDefinition struct {

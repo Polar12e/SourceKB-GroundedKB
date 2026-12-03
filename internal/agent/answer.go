@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"grounded-kb.local/internal/store"
 )
 
 type askRequest struct {
@@ -44,6 +46,7 @@ type searchHit struct {
 	Channels     []string `json:"channels"`
 	Score        float64  `json:"score"`
 	MatchedTerms []string `json:"matched_terms"`
+	SourceURL    string   `json:"source_url,omitempty"`
 }
 
 type searchResponse struct {
@@ -56,6 +59,7 @@ type citation struct {
 	LineStart  int    `json:"line_start"`
 	LineEnd    int    `json:"line_end"`
 	Quote      string `json:"quote"`
+	URL        string `json:"url,omitempty"`
 }
 
 type answer struct {
@@ -74,19 +78,62 @@ type errorBody struct {
 
 const defaultMaxAgentSteps = 5
 
+// TraceRecorder persists completed /ask execution telemetry when configured.
+type TraceRecorder interface {
+	RecordAgentTrace(ctx context.Context, trace store.AgentTrace) error
+}
+
 // Handler answers /ask by coordinating retrieval, optional multi-step LLM
 // tool calls, and citation/evidence verification with deterministic fallback.
 type Handler struct {
-	retrievalURL string
-	modelURL     string
-	llmEnabled   bool
-	maxSteps     int
-	client       *http.Client
-	modelClient  *http.Client
+	retrievalURL  string
+	modelURL      string
+	llmEnabled    bool
+	maxSteps      int
+	publicBaseURL string
+	client        *http.Client
+	modelClient   *http.Client
+	traceRecorder TraceRecorder
 }
 
 func NewHandler(retrievalURL string) (*Handler, error) {
 	return NewHandlerWithOptions(retrievalURL, "", false, defaultMaxAgentSteps)
+}
+
+// WithTraceRecorder attaches an optional trace sink (such as PostgreSQL) to Handler.
+func (h *Handler) WithTraceRecorder(recorder TraceRecorder) *Handler {
+	h.traceRecorder = recorder
+	return h
+}
+
+// WithPublicBaseURL sets the external base URL (e.g. http://127.0.0.1:8080) prefixed onto citation links.
+func (h *Handler) WithPublicBaseURL(baseURL string) *Handler {
+	h.publicBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	return h
+}
+
+func (h *Handler) buildCitationURL(documentID, sourceURL string, page, lineStart, lineEnd int) string {
+	trimmedSource := strings.TrimSpace(sourceURL)
+	if trimmedSource != "" {
+		if parsed, err := url.Parse(trimmedSource); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+			if strings.HasSuffix(strings.ToLower(parsed.Path), ".pdf") && parsed.Fragment == "" {
+				return fmt.Sprintf("%s#page=%d", trimmedSource, page)
+			}
+			return trimmedSource
+		}
+	}
+	viewPath := fmt.Sprintf(
+		"/documents/%s/view?page=%d&line_start=%d&line_end=%d#L%d",
+		url.PathEscape(documentID),
+		page,
+		lineStart,
+		lineEnd,
+		lineStart,
+	)
+	if h.publicBaseURL != "" {
+		return h.publicBaseURL + viewPath
+	}
+	return viewPath
 }
 
 func NewHandlerWithLLM(retrievalURL, modelGatewayURL string, enabled bool) (*Handler, error) {
@@ -247,13 +294,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.llmEnabled {
 			slog.Info("llm skipped", "reason", "no retrieved hits", "trace_id", traceID)
 		}
-		slog.Info("ask trace",
-			"trace_id", traceID,
-			"outcome", "abstain_no_hits",
-			"retrieval_ms", retrievalMS,
-			"total_ms", time.Since(started).Milliseconds(),
-			"citations", 0,
-		)
+		h.logAndRecordTrace(r.Context(), store.AgentTrace{
+			TraceID:        traceID,
+			Question:       request.Question,
+			Outcome:        "abstain_no_hits",
+			Status:         "insufficient_evidence",
+			RetrievalMS:    retrievalMS,
+			TotalMS:        time.Since(started).Milliseconds(),
+			CitationsCount: 0,
+		})
 		writeJSON(w, http.StatusOK, answer{
 			Answer:    abstainNoEvidence,
 			Status:    "insufficient_evidence",
@@ -273,13 +322,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.llmEnabled {
 			slog.Info("llm skipped", "reason", "no verifiable evidence", "trace_id", traceID)
 		}
-		slog.Info("ask trace",
-			"trace_id", traceID,
-			"outcome", "abstain_unverified",
-			"retrieval_ms", retrievalMS,
-			"total_ms", time.Since(started).Milliseconds(),
-			"citations", 0,
-		)
+		h.logAndRecordTrace(r.Context(), store.AgentTrace{
+			TraceID:        traceID,
+			Question:       request.Question,
+			Outcome:        "abstain_unverified",
+			Status:         "unverified",
+			RetrievalMS:    retrievalMS,
+			TotalMS:        time.Since(started).Milliseconds(),
+			CitationsCount: 0,
+		})
 		writeJSON(w, http.StatusOK, answer{
 			Answer:    abstainUnverified,
 			Status:    "unverified",
@@ -305,6 +356,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			LineStart:  hit.Anchor.LineStart,
 			LineEnd:    hit.Anchor.LineEnd,
 			Quote:      truncateRunes(strings.TrimSpace(hit.AnchorText), 2000),
+			URL:        h.buildCitationURL(hit.DocumentID, hit.SourceURL, hit.Locator.Page, hit.Anchor.LineStart, hit.Anchor.LineEnd),
 		})
 	}
 
@@ -317,18 +369,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		llmMS := time.Since(llmStarted).Milliseconds()
 		if err == nil {
 			generated.TraceID = traceID
-			slog.Info("ask trace",
-				"trace_id", traceID,
-				"outcome", trace.Outcome,
-				"retrieval_ms", retrievalMS,
-				"llm_ms", llmMS,
-				"total_ms", time.Since(started).Milliseconds(),
-				"steps", trace.Steps,
-				"tools", trace.Tools,
-				"prompt_tokens", trace.PromptTokens,
-				"completion_tokens", trace.CompletionTokens,
-				"citations", len(generated.Citations),
-			)
+			h.logAndRecordTrace(r.Context(), store.AgentTrace{
+				TraceID:          traceID,
+				Question:         request.Question,
+				Outcome:          trace.Outcome,
+				Status:           generated.Status,
+				Steps:            trace.Steps,
+				Tools:            trace.Tools,
+				PromptTokens:     trace.PromptTokens,
+				CompletionTokens: trace.CompletionTokens,
+				RetrievalMS:      retrievalMS,
+				LLMMS:            llmMS,
+				TotalMS:          time.Since(started).Milliseconds(),
+				CitationsCount:   len(generated.Citations),
+			})
 			writeJSON(w, http.StatusOK, generated)
 			return
 		}
@@ -338,20 +392,47 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		warning = fallbackWarning
 	}
 
-	slog.Info("ask trace",
-		"trace_id", traceID,
-		"outcome", outcome,
-		"fallback_reason", fallbackReason,
-		"retrieval_ms", retrievalMS,
-		"total_ms", time.Since(started).Milliseconds(),
-		"citations", len(citations),
-	)
+	h.logAndRecordTrace(r.Context(), store.AgentTrace{
+		TraceID:        traceID,
+		Question:       request.Question,
+		Outcome:        outcome,
+		Status:         "ok",
+		FallbackReason: fallbackReason,
+		RetrievalMS:    retrievalMS,
+		TotalMS:        time.Since(started).Milliseconds(),
+		CitationsCount: len(citations),
+	})
 	writeJSON(w, http.StatusOK, answer{
 		Answer:    warning + quote,
 		Status:    "ok",
 		Citations: citations,
 		TraceID:   traceID,
 	})
+}
+
+func (h *Handler) logAndRecordTrace(ctx context.Context, trace store.AgentTrace) {
+	slog.Info("ask trace",
+		"trace_id", trace.TraceID,
+		"outcome", trace.Outcome,
+		"status", trace.Status,
+		"fallback_reason", trace.FallbackReason,
+		"retrieval_ms", trace.RetrievalMS,
+		"llm_ms", trace.LLMMS,
+		"total_ms", trace.TotalMS,
+		"steps", trace.Steps,
+		"tools", trace.Tools,
+		"prompt_tokens", trace.PromptTokens,
+		"completion_tokens", trace.CompletionTokens,
+		"citations", trace.CitationsCount,
+	)
+	if h.traceRecorder == nil {
+		return
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := h.traceRecorder.RecordAgentTrace(saveCtx, trace); err != nil {
+		slog.Warn("record agent trace failed", "trace_id", trace.TraceID, "error", err)
+	}
 }
 
 func verifyHit(hit searchHit) bool {

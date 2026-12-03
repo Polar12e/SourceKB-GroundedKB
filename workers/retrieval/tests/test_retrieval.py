@@ -282,3 +282,51 @@ class TestChunkLevelHits:
         assert contract["anchor"]["line_end"] == hit.anchor_end
         assert "标题" not in contract["anchor_text"]
         assert "营业收入" in contract["anchor_text"]
+
+
+class TestProtectedSpansAndDomainRouting:
+    def test_table_and_code_block_are_not_split_across_chunks(self) -> None:
+        from workers.retrieval.chunking import chunk_section_spans
+
+        text = "\n".join(
+            [
+                "## 第二章 差旅标准",
+                "| 城市级别 | 一线 | 二线 | 三线 | 备注 |",
+                "| --- | --- | --- | --- | --- |",
+                "| 住宿上限 | 650 | 480 | 350 | 按发票实报实销 |",
+                "| 餐饮补助 | 120 | 100 | 80 | 按天计发 |",
+                "## 第三章 脚本示例",
+                "```python",
+                "limit = 650",
+                "print(limit)",
+                "```",
+            ]
+        )
+        spans = chunk_section_spans(text, size=50, overlap=0)
+        table_chunk = next(piece for piece, *_ in spans if "| 住宿上限 |" in piece)
+        assert "| 城市级别 |" in table_chunk
+        assert "| 餐饮补助 |" in table_chunk
+        code_chunk = next(piece for piece, *_ in spans if "```python" in piece)
+        assert "print(limit)" in code_chunk and code_chunk.endswith("```")
+
+    def test_policy_domain_profile_avoids_finance_bonus(self) -> None:
+        from workers.retrieval.config import load_config
+        from workers.retrieval.pipeline import build_channel
+
+        config = load_config()
+        docs = {
+            "pol-1": DocumentMeta(
+                document_id="pol-1",
+                title="差旅制度",
+                category="policy",
+                doc_type="policy",
+            )
+        }
+        pages = [
+            Page("pol-1", 1, "合并利润表\n员工差旅住宿报销标准为 650 元。"),
+            Page("pol-1", 2, "## 第二条\n差旅住宿限额为 650 元，超标需书面审批。"),
+        ]
+        index = build_channel("expanded", pages, docs, config)
+        hits = index.search("住酒店超预算找谁签字", filters={"category": "policy"}, top_k=2)
+        assert hits
+        assert hits[0].page == 2

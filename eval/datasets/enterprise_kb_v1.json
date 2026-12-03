@@ -1,0 +1,258 @@
+[
+  {
+    "case_id": "ent-q01",
+    "question": "现行制度员工出差住宿标准上限是多少？",
+    "type": "lookup",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "policy-travel-2026",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 4
+      }
+    ],
+    "hard_negatives": [
+      {
+        "document_id": "policy-travel-2023",
+        "page": 1,
+        "line_start": 1,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "500",
+      "unit": "元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q02",
+    "question": "一线城市旺季出差住宿能否上浮，需要谁审批？",
+    "type": "explain",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "policy-travel-2026",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 4
+      }
+    ],
+    "expected": {
+      "value": "部门总监",
+      "unit": ""
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q03",
+    "question": "差旅报销须在返岗后多少个工作日内提交？",
+    "type": "lookup",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "policy-travel-2026",
+        "page": 1,
+        "line_start": 5,
+        "line_end": 5
+      }
+    ],
+    "expected": {
+      "value": "15",
+      "unit": "个工作日"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q04",
+    "question": "出差伙食补助每人每天多少元？",
+    "type": "lookup",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "policy-travel-2026",
+        "page": 2,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "hard_negatives": [
+      {
+        "document_id": "policy-travel-2023",
+        "page": 1,
+        "line_start": 1,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "120",
+      "unit": "元"
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "ent-q05",
+    "question": "股东请求召开临时股东大会需要持有多少比例股份？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "gov-charter-2025",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "10%",
+      "unit": ""
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q06",
+    "question": "召开年度股东大会应当提前多少天通知各股东？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "gov-charter-2025",
+        "page": 1,
+        "line_start": 4,
+        "line_end": 4
+      }
+    ],
+    "expected": {
+      "value": "20",
+      "unit": "日"
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "ent-q07",
+    "question": "2025年营业收入是多少千元？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "company": "ENT.SZ"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "disclosure-2025",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 3
+      }
+    ],
+    "expected": {
+      "value": "120000",
+      "unit": "千元"
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q08",
+    "question": "分红预案每10股派发现金红利多少元？",
+    "type": "lookup",
+    "filters": {
+      "visibility": "public_shareholder",
+      "company": "ENT.SZ"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "disclosure-2025",
+        "page": 2,
+        "line_start": 2,
+        "line_end": 2
+      }
+    ],
+    "expected": {
+      "value": "3.5",
+      "unit": "元"
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "ent-q09",
+    "question": "员工购车补贴和住房公积金上限分别是多少？",
+    "type": "negative",
+    "gold_evidence": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q10",
+    "question": "员工出差住宿标准上限是多少？",
+    "type": "negative",
+    "filters": {
+      "visibility": "public_shareholder"
+    },
+    "gold_evidence": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "ent-q11",
+    "question": "出差伙食补助标准是多少？",
+    "type": "negative",
+    "filters": {
+      "visibility": "public_shareholder"
+    },
+    "gold_evidence": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "ent-q12",
+    "question": "2025年营业收入是多少？",
+    "type": "negative",
+    "filters": {
+      "company": "NONE.SZ"
+    },
+    "gold_evidence": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "ent-q13",
+    "question": "一线城市旺季经部门总监书面审批上浮后，出差住宿标准最高是多少元？",
+    "type": "compare",
+    "filters": {
+      "category": "policy",
+      "visibility": "internal",
+      "lifecycle_status": "active"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "policy-travel-2026",
+        "page": 1,
+        "line_start": 3,
+        "line_end": 4
+      }
+    ],
+    "expected": {
+      "value": "600",
+      "unit": "元"
+    },
+    "split": "holdout"
+  }
+]
