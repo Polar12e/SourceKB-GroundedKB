@@ -1,310 +1,327 @@
 # GroundedKB 架构与流程图
 
-> 历史流程图基于 `a276b40`（2026-11-19）。当前在线拓扑与本地启动入口见 [架构文档](architecture.md)。
-> 想直接看图：打开 [docs/diagrams/](diagrams/)，先读 `README.md` 的三分钟路线；也可以双击 `index.html` 本地浏览。
+> 当前流程图已更新至代码基线 **`234c80c`**（2026-12-03 结算版，含在线 Postgres/`pgvector` 语义检索、异步入库、`kbscope` 知识库隔离与加强版引用校验）。
+> 想直接看图：打开 [docs/diagrams/](diagrams/)，先读 [diagrams/README.md](diagrams/README.md) 的三分钟路线；也可直接用浏览器打开 [diagrams/index.html](diagrams/index.html)。
 
 ---
 
-## 1. 启动：`make run-local` 之后发生了什么
+## 1. 启动：`make run-local` 与 Compose 在线编排
 
 ```mermaid
 flowchart TD
-  a["make run-local"] --> b["检查 .venv<br/>加载 .env · make build"]
-  b --> c["启动 retrieval :8081<br/>加载 pages.jsonl + manifest<br/>建索引（启动时一次）"]
-  c --> d["8081 /healthz 通过<br/>启动 agent :8083（读 LLM_ENABLED）"]
-  d --> e["8083 /healthz 通过<br/>启动 model-gateway :8084<br/>未启用也起，请求 503"]
-  e --> f["启动 gateway :8080<br/>8080 /healthz 通过"]
-  f --> g["打印四个端口<br/>等待请求 / Ctrl-C"]
-  g --> h["trap：kill 子进程并退出"]
+  subgraph local["分支 A：本地开发 make run-local"]
+    direction TB
+    l1["检查 .venv · 加载 .env<br/>校验端口 · make build"] --> l2["启动 retrieval :8081<br/>加载 pages.jsonl + manifest<br/>(expanded 通道)"]
+    l2 --> l3["8081 /healthz 通过<br/>启动 model-gateway :8084<br/>(未启用返回 503)"]
+    l3 --> l4["启动 agent :8083<br/>→ 启动 gateway :8080"]
+    l4 --> l5["打印四端口并监听<br/>Ctrl-C 清理子进程"]
+  end
+
+  subgraph compose["分支 B：Docker Compose (基础 7 / 语义 8 容器)"]
+    direction TB
+    c1["启动基础依赖<br/>postgres :5432 · parser :8085<br/>model-gateway :8084<br/>(语义栈额外起 E5 embedding :8086)"] --> c2["启动 retrieval :8081<br/>加载 ready 分块 · 语义模式<br/>回填 384 维向量并建 HNSW (/readyz)"]
+    c2 --> c3["并发就绪<br/>ingest :28082->8082 (worker + /file + /view)<br/>agent :28083->8083 (工具环 + grounding)"]
+    c3 --> c4["启动 gateway :8080<br/>统一反代 /documents* · /search · /ask"]
+  end
 ```
 
-**读法**：这是启动的 happy path。`retrieval` 要先把语料和索引加载完，`agent` 才能稳定调用它；`model-gateway` 即使 `LLM_ENABLED=false` 也会启动，只是请求会得到 503。脚本对每个服务轮询 `/healthz`（50 次、每次 0.2 秒），最后打印四个端口并等待 `Ctrl-C`，退出时由 `trap` 清理子进程。
+**读法**：本地无 Docker 体验用分支 A（[`scripts/local_stack.py`](../scripts/local_stack.py) 按依赖顺序启动并做 `/healthz` 探活）；生产与完整上传/语义检索用分支 B（[deploy/compose.yaml](../deploy/compose.yaml) 叠加 [deploy/compose.semantic.yaml](../deploy/compose.semantic.yaml)）。语义模式下 `retrieval` 启动时会先增量补全缺失向量的分块再进入 `readyz`。
 
-**两个失败分支**：缺 `.venv` 会直接退出并提示 `make py-install`；缺 corpus 不会退出，只警告，此时 `/search` 返回空、`/ask` 直接拒答。
-
-代码：`scripts/run_local.sh`、`Makefile:97`。
+代码：`scripts/run_local.sh`、`scripts/local_stack.py`、`deploy/compose.yaml`、`deploy/compose.semantic.yaml`、`Makefile:99-143`。
 
 ---
 
-## 2. 运行时序：一次 `/ask` 的进程间调用
+## 2. 运行时序：一次 `/ask` 的多工具与校验调用链
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant U as 客户端
+  participant U as 客户端 (Bearer 令牌)
   participant G as gateway :8080
   participant A as agent :8083
   participant R as retrieval :8081
   participant M as model-gateway :8084
-  participant D as DeepSeek
+  participant D as DeepSeek LLM
+  participant PG as PostgreSQL
 
-  U->>G: POST /ask（question + filters + top_k）
-  G->>A: 反代 /ask
-  Note over A: 校验 question / top_k
-  A->>R: POST /search
-  Note over R: 过滤 · 打分 · 切窗
-  R-->>A: hits[]（anchor / locator / score）
-  alt 无命中
-    A-->>U: 拒答（不调模型）
-  else 命中但定位不合法
-    A-->>U: 拒答 unverified（不调模型）
-  else 有可引用证据
-    alt LLM_ENABLED=false
-      A-->>U: 抽取式答案 + citations
-    else LLM_ENABLED=true
-      A->>M: POST /v1/chat/completions（≤5 条证据）
-      M->>D: HTTPS + Bearer
-      D-->>M: JSON
-      M-->>A: JSON
-      alt 引用与数字校验通过
-        A-->>U: status=ok + citations
-      else 校验失败
-        A-->>U: 抽取式回退 + citations
+  U->>G: POST /ask (question · filters · top_k)
+  G->>A: 校验 kbscope 令牌 · 注入 X-Request-ID · 反代
+  Note over A: 校验 question / top_k · 解析 knowledge_base_id
+  A->>R: POST /search (透传令牌与 filters)
+  R-->>A: hits[] (chunk_id · anchor · locator · source_url)
+
+  alt 无命中 或 定位/库范围不合法
+    A-->>U: 规则拒答 insufficient_evidence / unverified (不调模型)
+  else 命中政策版本差值比较规则
+    A->>R: POST /read 拉取新旧版本全文
+    A-->>U: 确定性 calc 差值回答 + citations (含 url)
+  else LLM_ENABLED=false
+    A-->>U: 抽取式基线回答 + citations (含 url)
+  else LLM_ENABLED=true
+    loop 工具环 (最多 AGENT_MAX_STEPS=5 步)
+      A->>M: POST /v1/chat/completions (初始证据 + 3 工具声明)
+      M->>D: HTTPS + Bearer (服务端锁定模型与 key)
+      D-->>M: tool_calls 或 JSON 答案
+      M-->>A: 响应
+      opt tool_calls: search_knowledge_base / read_page / calc
+        A->>R: 二次 /search (继承原 filters) 或 /read
+        Note over A: calc 执行确定性四则运算
       end
     end
+    alt grounding + 引用/数值/期间校验通过
+      A-->>U: status=ok / conflicting_evidence + citations (含 url)
+    else 校验或解析失败
+      A-->>U: 抽取式回退 + citations (含 url)
+    end
   end
+  A--)PG: 异步写入 agent_traces (outcome/steps/tools/耗时/token)
 ```
 
-**读法**：gateway 只做反代，不做决策；agent 是唯一决定“答 / 回退 / 拒答”的地方；model-gateway 只负责模型选择和 key 注入。两条拒答分支都不会把请求发到 `model-gateway`，所以“无证据不硬答”是链路结构保证的，不依赖模型自觉。
+**读法**：所有请求先过 `kbscope` 令牌校验再进首轮检索；无合法证据直接在模型前拒答。启用 LLM 后模型最多在 5 步内调用 `search_knowledge_base`、`read_page`（防跨页/表格/例外条款截断）和 `calc`（防心算），最终仍须通过 [`grounding.go`](../internal/agent/grounding.go) 校验；失败则安全回退抽取式，每条 citation 均由服务端确定性拼出跳转 `url`。
 
-代码：`services/gateway/cmd/gateway/main.go`、`internal/agent/answer.go:107-246`、`internal/modelgateway/handler.go:66-118`。
+代码：`services/gateway/cmd/gateway/main.go`、`internal/agent/answer.go`、`internal/agent/llm.go`、`internal/agent/tools.go`、`internal/agent/grounding.go`、`internal/agent/policy_comparison.go`。
 
 ---
 
-## 3. 系统全景：进程与数据边界
+## 3. 系统全景：8 服务在线架构与存储边界
 
 ```mermaid
 flowchart LR
-  client["客户端 / SDK"]
+  client["客户端 / 浏览器<br/>Authorization: Bearer 令牌"]
 
-  subgraph edge["入口"]
-    gw["gateway (Go) :8080<br/>/search、/ask 反代"]
+  subgraph edge["边缘网关 (Go)"]
+    gw["gateway :8080<br/>/documents* · /search · /ask<br/>kbscope 鉴权 · X-Request-ID"]
   end
 
-  subgraph gosvc["Go 服务"]
-    agent["agent :8083<br/>编排 + 校验 + 三态作答"]
-    mgw["model-gateway :8084<br/>模型白名单 + 注入 key"]
+  subgraph gosvc["Go 控制与编排服务"]
+    ingest["ingest :8082 (宿主 :28082)<br/>上传入队 · sha256 按库去重<br/>/file (Range) · /view (行高亮)"]
+    agent["agent :8083 (宿主 :28083)<br/>工具环 · grounding 校验<br/>确定性 citation.url · 写 trace"]
+    mgw["model-gateway :8084<br/>模型白名单 · 注入 API key"]
   end
 
-  subgraph pysvc["Python：在线检索 + 离线任务"]
-    ret["retrieval :8081<br/>FastAPI + 四通道"]
-    parser["parser<br/>PyMuPDF / RapidOCR"]
-    evaljob["eval<br/>检索评测 + 指纹"]
+  subgraph pysvc["Python 解析 / 检索 / 向量"]
+    parser["parser :8085<br/>PDF/MD/TXT 格式清洗<br/>原点锚 · 双模式切块"]
+    ret["retrieval :8081<br/>expanded + pgvector HNSW<br/>IDF 重排 · /read · /reload"]
+    emb["embedding :8086 (宿主 :18086)<br/>multilingual-e5-small<br/>384 维 /v1/embeddings"]
   end
 
-  data[("data/ + config/<br/>pages.jsonl · documents.json<br/>retrieval.yaml · terms.json")]
+  pg[("PostgreSQL + pgvector :5432<br/>documents · document_pages · chunks<br/>document_chunk_embeddings(HNSW)<br/>ingest_jobs · agent_traces")]
+  files[("uploads 卷 + /data 只读语料<br/>原始 PDF · MD · JSONL")]
   llm["DeepSeek API"]
-  ingest["ingest :8082<br/>当前仅 /healthz"]
+  evaljob["离线脚本 & 评测<br/>seed_postgres · eval · test-system"]
 
   client --> gw
+  gw -- "/documents*" --> ingest
   gw -- "/search" --> ret
   gw -- "/ask" --> agent
-  agent -- "POST /search" --> ret
-  agent -- "POST /v1/chat/completions" --> mgw
+
+  ingest -- "POST /parse" --> parser
+  ingest -- "POST /reload" --> ret
+  ingest --> pg
+  ingest --> files
+
+  agent -- "/search · /read" --> ret
+  agent -- "/v1/chat/completions" --> mgw
+  agent --> pg
   mgw -- "HTTPS + Bearer" --> llm
 
-  parser -. "写入" .-> data
-  ret -. "启动时只读加载" .-> data
-  evaljob -. "只读" .-> data
-  ingest -. "计划：摄取编排" .-> data
-
-  classDef planned stroke-dasharray: 5 5,fill:#f7f7f7,color:#666
-  class ingest planned
+  ret -- "向量回填与查询" --> emb
+  ret --> pg
+  evaljob -. "批量灌库" .-> pg
+  evaljob -. "读本地语料" .-> files
+  evaljob -. "离线 A/B" .-> ret
 ```
 
-**读法**：在线链路只有 `gateway → agent → retrieval/model-gateway`；`parser` 和 `eval` 是离线任务，产物分别是语料和报告。`ingest` 目前是占位服务（只有健康检查），语料实际由 Python parser 直接产出——图里用虚线标出，避免把规划画成现状。
+**读法**：与早期骨架不同，现在全链路 **8 个容器均在线实线运行**：`ingest` 管理上传、状态机与原文件/页行浏览；`parser` 负责格式清洗、原点锚与切块；`retrieval` 与 `embedding` 协同完成 HNSW 向量和词法混合检索；`PostgreSQL + pgvector` 单库统一承接文档元数据、原文、向量、任务和追踪。
 
-代码：`services/*/cmd/*/main.go`、`internal/agent/answer.go`、`workers/retrieval/app.py`、`workers/parser/*.py`、`deploy/compose.yaml`。
+代码：`services/*/cmd/*/main.go`、`internal/ingest/*.go`、`internal/platform/kbscope/access.go`、`internal/store/schema.sql`、`workers/parser/app.py`、`workers/retrieval/app.py`、`workers/embedding/api.py`、`deploy/compose*.yaml`。
 
 ---
 
-## 4. `/ask` 主链路：三种结局从哪来
+## 4. `/ask` 主链路：四态结局、工具环与 Grounding 校验
 
 ```mermaid
 flowchart TD
-  start["POST /ask<br/>question · filters · top_k"]
-  gw["gateway :8080 → agent :8083"]
-  validate{"请求合法？<br/>question 非空 · top_k 1–50"}
-  badreq["400 invalid_request"]
-  search["agent → retrieval<br/>POST /search"]
-  hits["hits[]"]
+  start["POST /ask (+ Bearer 令牌)<br/>question · filters · top_k"]
+  scope{"kbscope 令牌<br/>& 参数合法？"}
+  badreq["400 / 401 / 403<br/>规范 JSON 错误"]
+  search1["agent → retrieval POST /search<br/>绑定 knowledge_base_id"]
   empty{"有命中？"}
-  abstain1["拒答 A<br/>status=insufficient_evidence<br/>不调用模型"]
-  verify["逐条 verifyHit<br/>anchor 非空 · score>0<br/>matched_terms 非空 · page/line 合法<br/>anchor 落在 locator 内"]
+  abstain1["拒答 A：insufficient_evidence<br/>不调用模型 · 记 trace"]
+  verify["逐条 verifyHit<br/>页行合法 · anchor 在 locator 内<br/>校验文档归属本库"]
   anyok{"存在合法证据？"}
-  abstain2["拒答 B<br/>status=unverified<br/>不调用模型"]
+  abstain2["拒答 B：unverified<br/>不调用模型 · 记 trace"]
+  cmp{"命中政策版本<br/>差值比较规则？"}
+  cmpret["read_page + calc 差值<br/>输出比较结果 + citation.url"]
   enabled{"LLM_ENABLED？"}
-  extractive["抽取式答案<br/>前缀：当前为抽取式基线"]
-  prompt["取前 5 条证据拼 prompt<br/>temperature=0 · 强制 JSON"]
-  model["model-gateway → DeepSeek"]
-  parse{"JSON 可解析？<br/>status / answer / citations 合法？"}
-  fallback["回退抽取式<br/>前缀：LLM 调用未通过校验"]
-  modelabstain["拒答 C<br/>status=insufficient_evidence<br/>模型自判证据不足"]
-  citeok{"citation 都是<br/>本次检索的 chunk？"}
-  numok{"答案里每个数字<br/>都能在被引原文找到？<br/>单位换算 + 中文年份折叠"}
-  ok["status=ok<br/>answer + citations ≤3<br/>+ trace_id"]
+  extractive["抽取式基线<br/>前缀标明未接入 LLM<br/>附 citation.url"]
+  loop["多工具环 (≤5 步)<br/>search_knowledge_base · read_page · calc<br/>二次检索继承 kb_id 与原 filters"]
+  parse{"JSON & status<br/>可解析？"}
+  modelabstain["拒答 C：insufficient_evidence<br/>模型自判证据不足"]
+  grounding{"grounding & 校验通过？<br/>citation 在证据池 · 主体/期间/指标一致<br/>数字有原文/calc 支撑 · 年份折叠"}
+  fallback["抽取式回退<br/>前缀标明校验失败<br/>仍带 citation.url"]
+  ok["status=ok / conflicting_evidence<br/>answer + citations≤3 (含 url) + trace_id"]
 
-  start --> gw --> validate
-  validate -- "否" --> badreq
-  validate -- "是" --> search --> hits --> empty
+  start --> scope
+  scope -- "否" --> badreq
+  scope -- "是" --> search1 --> empty
   empty -- "否" --> abstain1
   empty -- "是" --> verify --> anyok
   anyok -- "否" --> abstain2
-  anyok -- "是" --> enabled
+  anyok -- "是" --> cmp
+  cmp -- "是" --> cmpret
+  cmp -- "否" --> enabled
   enabled -- "否" --> extractive
-  enabled -- "是" --> prompt --> model --> parse
+  enabled -- "是" --> loop --> parse
   parse -- "否" --> fallback
-  parse -- "status=insufficient_evidence" --> modelabstain
-  parse -- "status=ok" --> citeok
-  citeok -- "否" --> fallback
-  citeok -- "是" --> numok
-  numok -- "否" --> fallback
-  numok -- "是" --> ok
+  parse -- "insufficient_evidence" --> modelabstain
+  parse -- "ok / conflicting_evidence" --> grounding
+  grounding -- "否" --> fallback
+  grounding -- "是" --> ok
 ```
 
-**读法**：三道闸门依次是“有没有证据 → 证据能不能定位 → 模型输出能不能被证据支撑”。前两道闸门在模型之前，失败直接拒答、**不发起模型调用**；第三道闸门失败则降级为抽取式，仍带 citation。
+**读法**：保留两道前闸（无命中与定位校验失败不调模型），同时补上了两个关键机制：**（1）多工具环**让模型能用 `read_page` 补全截断表格或附则、用 `calc` 避免心算；**（2）Grounding 核对**不仅查 citation ID 存在性，还联合校对主体、期间、指标、单位与政策版本比较依据。
 
-**为什么不是“答 / 不答”两态**：抽取式回退让模型不可用或输出不可信时，系统仍给出有出处的答案；同时“引用是否正确”可以和模型能力分开验证。
-
-代码：`internal/agent/answer.go:176-246`、`internal/agent/llm.go:115-231`、`internal/agent/verifyHit`。
+代码：`internal/agent/answer.go`、`internal/agent/llm.go`、`internal/agent/tools.go`、`internal/agent/grounding.go`、`internal/agent/policy_comparison.go`。
 
 ---
 
-## 5. 语料生产：PDF 怎么变成可引用的证据
+## 5. 入库与语料生产：格式清洗、原点锚与向量回填
 
 ```mermaid
 flowchart LR
-  pdf["10 份 PDF<br/>美的 / 腾讯 / 中芯 / 小米"]
-  quality{"文本层可用？"}
-  extract["extract_pdf.py<br/>PyMuPDF get_text<br/>逐页抽取"]
-  ocr["ocr_pdf.py<br/>150 dpi 渲染 → RapidOCR<br/>按页追加、可断点续跑"]
-  pages[("pages.jsonl<br/>{document_id, page, text}")]
-  manifest[("documents.json<br/>company · year · doc_type<br/>sha256 · page_count")]
-  chunk["chunk_pages<br/>360 字符 / 80 重叠<br/>按行切分，记录 line_start/end"]
-  ids["chunk_id = doc:pN:cN<br/>索引/引用/重建索引共用"]
-  index["建索引<br/>BM25 / LSA / RRF"]
+  src1["在线上传 POST /documents<br/>PDF / MD / TXT + source_url<br/>category / visibility / lifecycle_status"]
+  src2["离线导入 seed_postgres.py<br/>extract_pdf / ocr_pdf / extract_markdown"]
+  dedupe["kbscope 写校验 & 按库去重<br/>(knowledge_base_id, sha256) 幂等"]
+  queue["落盘 uploads/ · 创建 job<br/>状态 queued → parsing"]
+  clean["Parser 格式清洗 (clean.py)<br/>去零宽控制符 · 多页去重页眉页脚<br/>记录每行 char_start..end 与 PDF bbox"]
+  split{"chunking strategy=auto<br/>按元数据自动分流"}
+  m1["page_lines<br/>财报/披露：360字 / 80重叠"]
+  m2["section_clauses<br/>政策/治理：按章节条款切分<br/>+ 表格/代码块原子保护"]
+  chunkout["生成 chunk_id = doc:pN:cN<br/>text (原文校验) + index_text (带章节路径)"]
+  pgsave[("PostgreSQL indexing → ready<br/>documents · pages (source_anchors)<br/>document_chunks")]
+  reload["触发 retrieval POST /reload<br/>按 embedding_key + input_hash<br/>增量算 E5 向量写 HNSW · 切换快照"]
 
-  pdf --> quality
-  quality -- "是" --> extract
-  quality -- "否（扫描件）" --> ocr
-  extract --> pages
-  ocr --> pages
-  pdf --> manifest
-  pages --> chunk --> ids --> index
-  manifest -. "元数据过滤与分组" .-> index
+  src1 --> dedupe --> queue --> clean --> split
+  src2 -. "批量写入" .-> pgsave
+  split -- "财报/年报" --> m1 --> chunkout
+  split -- "policy/governance" --> m2 --> chunkout
+  chunkout --> pgsave --> reload
 ```
 
-**读法**：`line_start/line_end` 在切块时就固定，不是事后回推——这是 citation 能落到行的原因。`chunk_id` 是稳定键，模型引用的就是它。
+**读法**：文本清洗与原点锚提取都集中在入库前的 `Parser` 阶段，确保入库的 `document_pages.text`、`char_start..char_end`、PDF `bbox` 与分块 `line_start..line_end` 使用同一坐标系。热重载时仅对新增或文本变更的分块调用 E5 API，保证重启与重复导入幂等。
 
-代码：`workers/parser/extract_pdf.py`、`workers/parser/ocr_pdf.py`、`workers/retrieval/chunking.py`、`workers/retrieval/corpus.py`。
+代码：`internal/ingest/handler.go`、`internal/ingest/worker.go`、`workers/parser/clean.py`、`workers/parser/app.py`、`core/retrieval/chunking.py`、`workers/retrieval/pg_vector.py`、`scripts/seed_postgres.py`。
 
 ---
 
-## 6. 检索服务：一次 `/search` 内部发生了什么
+## 6. 检索内部：双域词表与 `pgvector` HNSW 重排
 
 ```mermaid
 flowchart TD
   req["POST /search<br/>query · filters · top_k"]
-  norm["normalize_filters<br/>document_id / company / year / doc_type<br/>未知字段 → 400"]
-  route{"RETRIEVAL_CHANNEL<br/>默认 expanded"}
-  filter["候选级元数据过滤<br/>document_id 直接命中<br/>company/year/doc_type 查 manifest"]
-  score["通道内打分<br/>bm25 / expanded：BM25<br/>dense：余弦相似度<br/>hybrid：RRF 融合"]
-  profile["expanded 专属<br/>内置派生优先<br/>coverage<0.5 才走向量表<br/>页先验 ×(1+0.3)，解释型归零"]
-  hyb["hybrid 专属<br/>expanded ×1.0 + dense ×0.5<br/>k=60 · depth=60<br/>按 chunk_id 累计票数"]
-  rank["排序<br/>score → document_id → page → chunk"]
-  topk["取 top_k"]
-  window["window_for_lines<br/>前后 2 行 / ≤900 字符<br/>anchor = 命中的 chunk"]
-  resp["hits[]<br/>chunk_id · locator · anchor · anchor_text<br/>channels · score · matched_terms"]
+  auth["kbscope 校验令牌<br/>强制注入 knowledge_base_id"]
+  norm["normalize_filters<br/>document_id / company / year / doc_type<br/>category / visibility / lifecycle_status"]
+  mode{"RETRIEVAL_CHANNEL"}
+  both["在线默认 pgvector-rerank<br/>双路同库召回"]
 
-  req --> norm --> route --> filter --> score
-  profile -. "作用于 expanded" .-> score
-  hyb -. "组成" .-> score
-  score --> rank --> topk --> window --> resp
+  lex["词法通道 expanded (库内词频 BM25)<br/>finance 域：财务词表 + 报表页先验 α=0.3<br/>policy 域：制度词表 · 零报表偏置"]
+  vec["语义通道 pgvector HNSW (384 维 E5)<br/>SQL 内按 kb_id 与元数据过滤<br/>校对 input_hash 与 min_similarity"]
+  fuse["加权 RRF 融合 (按 chunk_id)<br/>expanded×1.0 + pgvector×dense_weight<br/>(仅向量命中需过 semantic_only 门槛)"]
+  rerank["IDF 词覆盖率重排<br/>score × (1 + rerank_weight × coverage)"]
+  win["top_k 切窗 window_for_lines<br/>前后 2 行 / ≤900 字符"]
+  resp["hits[] 返回<br/>chunk_id · locator · anchor · anchor_text<br/>channels · matched_terms · source_url"]
+
+  req --> auth --> norm --> mode
+  mode -- "离线 / 基础：expanded" --> lex --> win
+  mode -- "纯向量：pgvector" --> vec --> win
+  mode -- "混合+重排" --> both
+  both --> lex
+  both --> vec
+  lex --> fuse
+  vec --> fuse
+  fuse --> rerank --> win --> resp
 ```
 
-**读法**：四通道共用同一套过滤、切窗和契约，A/B 只改 `config/retrieval.yaml`，不改 Agent。`expanded` 是当前默认：内置派生（毛利率 → 营业收入 + 营业成本）优先，词表改写只在 `mode=lexicon` 或 `auto && coverage<0.5` 时触发；页先验只给“查数”加成，遇到“为什么/重述/附注”等解释型标记直接归零。
+**读法**：在线语义编排默认启用 `pgvector-rerank`：词法与向量都在同一知识库范围内检索，按 `chunk_id` 做 RRF 融合后再乘上稀缺词覆盖率（IDF coverage）重排，既解决政策口语同义泛化，又防止弱语义候选把精确指标词第一名挤掉。离线开发仍可独立运行 `expanded` 通道。
 
-**为什么用乘性先验**：固定加分（旧项目 +18）会随语料规模和 IDF 漂移，乘性 α 与分数量纲无关。
-
-代码：`workers/retrieval/app.py`、`index.py:188-283`、`profile.py`、`fusion.py`、`windows.py`。
+代码：`workers/retrieval/access.py`、`workers/retrieval/app.py`、`workers/retrieval/index.py`、`workers/retrieval/filters.py`、`workers/retrieval/fusion.py`、`workers/retrieval/pg_vector.py`、`config/retrieval.yaml`。
 
 ---
 
-## 7. 评测闭环：怎么知道改动真的变好了
+## 7. 评测闭环：检索 + 端到端 `/ask` 双层回归
 
 ```mermaid
 flowchart LR
-  cases["评测集 40 题<br/>gold / acceptable / hard_negatives<br/>29 dev · 11 holdout"]
-  inputs["语料 + manifest<br/>config + terms + git rev"]
-  fp["fingerprint<br/>五个 sha256<br/>同指纹 ⇒ 同结论"]
-  build["按通道建索引<br/>bm25 / expanded / dense / hybrid"]
-  search["逐题检索<br/>top_k=4 + filters"]
-  metrics["逐题指标<br/>page Hit/Recall/MRR<br/>chunk Hit/Recall/nDCG@10<br/>hard_negative_hits"]
-  agg["聚合<br/>overall · by company · by split<br/>过滤正确性"]
-  report["报告 Markdown<br/>头部写指纹"]
-  decision["产品决策<br/>expanded 默认 · dense 关闭<br/>hybrid 保留但不设默认"]
+  d1["检索数据集<br/>finance_midea_v1 (10 题)<br/>finance_crossdoc_v1 (40 题 / 2201 页)"]
+  d2["问答评测集<br/>enterprise_kb_v1 (13 题)<br/>enterprise_kb_v2 (18 题：表格/政策/calc/诱饵负例)"]
+  fp["五指纹校验 (sha256)<br/>corpus · config · terms · cases · git"]
+  r1["run_retrieval / run_ab / run_crossdoc<br/>expanded vs pgvector vs hybrid vs rerank"]
+  r2["run_answer (抽取式 & DeepSeek LLM)<br/>支持直连在线 Compose /ask 评测"]
+  m1["检索指标<br/>page/chunk Hit@4 · Recall@4<br/>MRR · nDCG@10 · hard_neg · p95 延迟"]
+  m2["答案指标<br/>pass_rate · citation_prec/rec<br/>faithfulness · abstention · false_answer_rate"]
+  out["报告产出<br/>eval-results/*.md/*.json<br/>结算基准：跨文档 0.875 · v2 LLM 18/18"]
 
-  cases --> build
-  inputs --> fp --> report
-  inputs --> build
-  build --> search --> metrics --> agg --> report --> decision
+  d1 --> r1 --> m1 --> out
+  d2 --> r2 --> m2 --> out
+  fp -. "防口径漂移" .-> out
 ```
 
-**读法**：page 与 chunk 双口径分开算——dense 的 page 0.675 / chunk 0.575，差距暴露了“页面命中靠上下文、chunk 本身不精确”。只算 page 会把不可用的通道误判为可用。报告缓存五个指纹，避免拿过期数字讲故事。
+**读法**：评测从原先单纯的检索 Hit@4 升级为**“检索 + 端到端问答”双层闭环**。检索口径对比 `expanded` 与 `pgvector-rerank`；问答口径用 `enterprise_kb_v2` 专门卡住表格完整性、政策跨版本对比与“带关键词诱饵的负例拒答”（当前 LLM 模式 `18/18`、抽取式 `17/18`、负例误答率 `0/5`）。
 
-代码：`eval/run_crossdoc.py`、`eval/run_retrieval.py`、`eval/fingerprint.py`、`eval/reports/channels_crossdoc_v1.md`。
+代码：`eval/run_retrieval.py`、`eval/run_crossdoc.py`、`eval/run_answer.py`、`eval/fingerprint.py`、`eval/datasets/*.json`、`docs/milestone-settlement-2026-12.md`。
 
 ---
 
-## 8. 交付与验证：代码怎么变成可运行的系统
+## 8. 交付与验证：CI 三段 + 独立端口黑盒验证
 
 ```mermaid
 flowchart LR
-  src["提交 / PR"]
+  src["代码提交 / PR"]
 
-  subgraph ci["GitHub Actions"]
-    gojob["Go job<br/>make test · vet · build"]
-    pyjob["Python job<br/>check_contracts.py<br/>pytest workers eval"]
-    composejob["Compose job<br/>docker compose config"]
+  subgraph ci["GitHub Actions (.github/workflows/ci.yml)"]
+    gojob["Go job<br/>make test (46 个测试) · vet · build"]
+    pyjob["Python job<br/>check_contracts.py<br/>pytest workers eval (109 passed)"]
+    composejob["Compose job<br/>make compose-config<br/>校验基础 + 语义双编排"]
   end
 
-  contracts["契约层<br/>OpenAPI + 13 个 JSON Schema<br/>examples"]
+  contracts["契约层<br/>OpenAPI 3.1.0 + 13 JSON Schema<br/>11 examples · 81 eval cases"]
 
-  subgraph localdev["本地验证（手动）"]
-    runlocal["make run-local<br/>gateway · agent · retrieval<br/>model-gateway 可选"]
-    e2e["14 条黑盒系统测试<br/>真实 HTTP 链路"]
-    report["tests/e2e/report.md<br/>PASS / 延迟"]
+  subgraph localdev["本地端到端验收"]
+    sys["make test-system (local_stack.py)<br/>独立端口 18080–18084<br/>16 条黑盒 HTTP 用例 → eval-results/system.md"]
+    live["Compose 实机验收<br/>基础 7 容器 / 语义 8 容器 up --build<br/>上传回填 · HNSW · 双库令牌隔离"]
   end
 
   src --> gojob
   src --> pyjob
   src --> composejob
   pyjob --> contracts
-  src -. "本地执行" .-> runlocal
-  runlocal --> e2e --> report
+  src -. "本地运行" .-> sys
+  src -. "实机验证" .-> live
 ```
 
-**读法**：三层验证——单测（Go 33 / Python 88）、契约（13 schema + OpenAPI）、黑盒 e2e（14 条，含 400/422/503 与拒答）。CI 把前两层与 Compose 配置校验串成三段 job；e2e 需要真实进程，留在本地 `make test-system`。
+**读法**：CI 负责 Go 单测与构建、Python 109 项测试、契约 81 条用例结构检查和双 Compose 编排校验；本地 `make test-system` 由 `local_stack.py` 在偏移端口拉起独立进程栈跑 16 条黑盒系统测试（不与在线 Compose 冲突），高阶改动再通过真实 Postgres + E5 容器完成实机联调。
 
-代码：`.github/workflows/ci.yml`、`scripts/check_contracts.py`、`tests/e2e/run_system.py`、`Makefile`。
+代码：`.github/workflows/ci.yml`、`scripts/check_contracts.py`、`scripts/local_stack.py`、`scripts/run_system_tests.sh`、`tests/e2e/cases.json`、`Makefile`。
 
 ---
 
-## 9. 如果只能讲一张图
-
-面试/简历场景，把前八张图压成这一张（导出见 `09-resume-onepager.png`；完整决策链见 图 4）：
+## 9. 如果只能讲一张图（M2+ 全景一页版）
 
 ```mermaid
 flowchart LR
-  q["问题"] --> gw["gateway"] --> ag["agent"]
-  ag --> ret["retrieval<br/>BM25 / expanded<br/>dense / hybrid"]
-  ret --> ev["chunk + anchor<br/>页码 / 行区间"]
-  ev --> gate{"可引用的证据？"}
-  gate -- "否" --> refuse["拒答<br/>不调模型、不给 citation"]
-  gate -- "是" --> llm["DeepSeek<br/>temperature=0 · 强制 JSON"]
-  llm --> verify{"引用与数字<br/>能落回原文？"}
-  verify -- "否" --> fallback["抽取式（基线 / 回退）<br/>仍带 citation"]
-  verify -- "是" --> answer["答案 + citation"]
+  up["PDF/MD/TXT<br/>上传或导入"] --> ing["ingest + parser<br/>洗格式 · 原点锚 · 双模式切块"] --> pg[("Postgres + E5<br/>pgvector HNSW")]
+
+  q["问题 (+ kbscope 令牌)"] --> gw["gateway"] --> ag["agent"]
+  ag --> ret["retrieval<br/>expanded + pgvector<br/>RRF + IDF 重排"]
+  pg -. "热重载 / 查向量" .-> ret
+  ret --> ev["chunk + anchor<br/>页码 · 行区间 · url"]
+  ev --> gate{"本库合法证据？"}
+  gate -- "否" --> refuse["规则拒答<br/>不调模型 · 0 citation"]
+  gate -- "是" --> loop["多工具环 + DeepSeek<br/>search · read_page · calc"]
+  loop --> verify{"grounding 校验<br/>数值/主体/期间/引用？"}
+  verify -- "否" --> fallback["抽取式回退<br/>仍带可点击 citation"]
+  verify -- "是" --> answer["答案 + citation.url<br/>可跳 /view 或 /file"]
 
   classDef good fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
   classDef warn fill:#fff8e1,stroke:#f9a825,color:#6d4c41
@@ -314,33 +331,12 @@ flowchart LR
   class refuse bad
 ```
 
-它同时覆盖了：
+一句话概括当前版本：
 
-1. 服务边界：gateway / agent / retrieval / model-gateway 各管什么；
-2. 工程判断：闸门放在模型之前，拒绝是规则不是模型自觉；
-3. 可验证性：citation 命中 chunk、数字落回原文，校验失败可降级；
-4. 评测意识：三态都能被 e2e 覆盖，而不是只测 happy path。
-
-一句话版本：
-
-> 请求先过检索与定位两道规则闸门，不过就拒答且不调模型；过了才让模型在证据内作答，再用引用和数字校验兜底，失败降级为抽取式。整个链路每个结论都能落回 `(文档, 页码, 行区间)`。
+> 文档经 `ingest + parser` 洗净格式、提取字符/PDF 坐标原点锚与双模式分块后写入 `PostgreSQL + pgvector`；问答请求经 `kbscope` 隔离后先过规则前闸，有证据再进 `search / read_page / calc` 多工具环，最后用数值与证据边界 `grounding` 兜底（失败回退抽取式），输出每条结论都能点回 `(文档, 页码, 行区间, url)`。
 
 ---
 
 ## 附：导出图
 
-[docs/diagrams/](diagrams/) 下按“启动 → 请求 → 检索 → 交付”的顺序放图，每张都有同名 `.png` 与 `.svg`：
-
-| 文件 | 对应章节 | 建议用途 |
-|---|---|---|
-| `01-startup.png` | §1 启动顺序 | 告诉别人“怎么跑起来” |
-| `02-runtime-sequence.png` | §2 运行时序 | 讲清进程之间谁调谁 |
-| `03-system-overview.png` | §3 系统全景 | 简历 / 项目介绍首页 |
-| `04-ask-three-states.png` | §4 三态决策 | 面试讲解主线 |
-| `05-corpus-pipeline.png` | §5 语料生产 | 讲数据工程 |
-| `06-retrieval-internals.png` | §6 检索内部 | 讲算法细节 |
-| `07-eval-loop.png` | §7 评测闭环 | 讲可复现评测 |
-| `08-delivery-pipeline.png` | §8 交付验证 | 讲工程化 |
-| `09-resume-onepager.png` | §9 简历一页图 | 简历 / PPT 一页 |
-
-> PNG 方便直接贴简历 / PPT，SVG 放大不失真。图片由 Mermaid 源导出，源文件就是上面的代码块；改图时改这里，再重新导出。
+[docs/diagrams/](diagrams/) 下保留同名 `.png` 与 `.svg`（`01`–`09`），源文件即为本文各 Mermaid 代码块。
