@@ -261,15 +261,30 @@ func TestLLMRejectsNumberAbsentFromCitedEvidence(t *testing.T) {
 	}
 }
 
-func TestAbstainsWithoutCallingModelWhenNoHits(t *testing.T) {
-	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"hits":[]}`))
+func TestLLMAgentExploresAndAbstainsWhenNoHits(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			_, _ = w.Write([]byte(`{"documents":[]}`))
+		case "/search":
+			_, _ = w.Write([]byte(`{"hits":[]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
 	}))
 	defer retrieval.Close()
-	called := false
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusInternalServerError)
+	modelCalls := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modelCalls++
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 && modelCalls == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"out_of_scope\",\"queries\":[\"关胜恒 算法皇帝\"]}"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":\"\",\"citations\":[],\"status\":\"insufficient_evidence\"}"}}]}`))
 	}))
 	defer model.Close()
 
@@ -285,10 +300,10 @@ func TestAbstainsWithoutCallingModelWhenNoHits(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if called {
-		t.Fatal("model must not be called when retrieval returns no hits")
+	if modelCalls < 2 {
+		t.Fatalf("expected intake + agent model calls even when search returned 0 hits, got %d", modelCalls)
 	}
-	if body.Status != "insufficient_evidence" || !strings.Contains(body.Answer, "已拒答") {
+	if body.Status != "insufficient_evidence" || len(body.Citations) != 0 || !strings.Contains(body.Answer, "已拒答") {
 		t.Fatalf("body = %+v", body)
 	}
 	if strings.Contains(body.Answer, "尚未接入") {
@@ -296,9 +311,16 @@ func TestAbstainsWithoutCallingModelWhenNoHits(t *testing.T) {
 	}
 }
 
-func TestAbstainsWhenEvidenceIsUnverified(t *testing.T) {
-	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"doc:p1:c0","document_id":"doc","text":"window","anchor_text":"","locator":{"page":0,"line_start":0,"line_end":0},"anchor":{"line_start":0,"line_end":0},"channels":["expanded"],"score":2.5,"matched_terms":["收入"]}]}`))
+func TestLLMAgentExploresWhenInitialHitsAreUnverifiedAndFallsBackSafely(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			_, _ = w.Write([]byte(`{"documents":[{"document_id":"doc","title":"测试文档","page_count":1}]}`))
+		case "/search":
+			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"doc:p1:c0","document_id":"doc","text":"window","anchor_text":"","locator":{"page":0,"line_start":0,"line_end":0},"anchor":{"line_start":0,"line_end":0},"channels":["expanded"],"score":2.5,"matched_terms":["收入"]}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
 	}))
 	defer retrieval.Close()
 	called := false
@@ -320,10 +342,10 @@ func TestAbstainsWhenEvidenceIsUnverified(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if called {
-		t.Fatal("model must not be called when no hit passes locator verification")
+	if !called {
+		t.Fatal("model must still be invoked when initial hits fail locator verification")
 	}
-	if body.Status != "unverified" || !strings.Contains(body.Answer, "已拒答") {
+	if body.Status != "unverified" || len(body.Citations) != 0 || !strings.Contains(body.Answer, "已拒答") {
 		t.Fatalf("body = %+v", body)
 	}
 }
@@ -473,6 +495,8 @@ func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
+		case "/documents/list":
+			_, _ = w.Write([]byte(`{"documents":[{"document_id":"policy","title":"差旅制度","category":"policy","visibility":"internal","page_count":3}]}`))
 		case "/search":
 			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"policy:p2:c0","document_id":"policy","text":"window","anchor_text":"第二条 差旅费用需事前审批。","locator":{"page":2,"line_start":2,"line_end":3},"anchor":{"line_start":2,"line_end":2},"channels":["expanded"],"score":2.5,"matched_terms":["差旅"]}]}`))
 		case "/read":
@@ -488,14 +512,18 @@ func TestLLMAgentReadsPageAndCitesReadEvidence(t *testing.T) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("model received the knowledge base credential")
 		}
-		step++
 		var req chatRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatal(err)
 		}
+		if len(req.Tools) == 0 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"lookup\",\"queries\":[\"紧急出差 事后补办 审批\"]}"}}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`))
+			return
+		}
+		step++
 		if step == 1 {
-			if len(req.Tools) != 3 {
-				t.Fatalf("expected 3 tools, got %d", len(req.Tools))
+			if len(req.Tools) != 4 {
+				t.Fatalf("expected 4 tools, got %d", len(req.Tools))
 			}
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_page","arguments":"{\"document_id\":\"policy\",\"page\":2}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
 			return
@@ -552,7 +580,7 @@ func TestToolCallsKeepRequestDocumentScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	filters := map[string]string{"visibility": "public_shareholder"}
-	pool := newEvidencePool(nil)
+	pool := newEvidencePool(nil, 10)
 	result := handler.executeTool(t.Context(), "scope-test", "search_knowledge_base",
 		`{"query":"policy","filters":{"visibility":"internal","category":"governance"}}`, pool, filters)
 	if result != `{"hits":[]}` {
@@ -566,13 +594,25 @@ func TestToolCallsKeepRequestDocumentScope(t *testing.T) {
 }
 
 func TestLLMAgentUsesCalcToolAndAcceptsRoundedResult(t *testing.T) {
-	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/documents/list" {
+			_, _ = w.Write([]byte(`{"documents":[]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"doc:p1:c0","document_id":"doc","text":"window","anchor_text":"营业收入 2025年 130,115 百万元；2024年 120,000 百万元","locator":{"page":1,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.5,"matched_terms":["营业"]}]}`))
 	}))
 	defer retrieval.Close()
 
 	step := 0
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"lookup\",\"queries\":[\"2025年营业收入 同比增长\"]}"}}]}`))
+			return
+		}
 		step++
 		if step == 1 {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"calc_1","type":"function","function":{"name":"calc","arguments":"{\"expression\":\"(130,115 - 120,000) / 120,000 * 100\"}"}}]},"finish_reason":"tool_calls"}]}`))
@@ -608,6 +648,10 @@ func TestLLMAgentSupportsFollowUpSearchAndConflictingEvidence(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if r.URL.Path == "/documents/list" {
+			_, _ = w.Write([]byte(`{"documents":[]}`))
+			return
+		}
 		searchCount++
 		if searchCount == 1 {
 			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"p2023:p1:c0","document_id":"p2023","text":"w","anchor_text":"2023版规定住宿上限400元","locator":{"page":1,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.0,"matched_terms":["住宿"]}]}`))
@@ -618,7 +662,15 @@ func TestLLMAgentSupportsFollowUpSearchAndConflictingEvidence(t *testing.T) {
 	defer retrieval.Close()
 
 	step := 0
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"lookup\",\"queries\":[\"住宿上限\"]}"}}]}`))
+			return
+		}
 		step++
 		if step == 1 {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"s_1","type":"function","function":{"name":"search_knowledge_base","arguments":"{\"query\":\"2026 住宿上限\"}"}}]},"finish_reason":"tool_calls"}]}`))
@@ -755,5 +807,376 @@ func TestHandlerPopulatesDeterministicCitationURLs(t *testing.T) {
 	}
 	if body.Citations[1].URL != "https://example.com/filing.pdf#page=5" {
 		t.Fatalf("external PDF citation URL = %q", body.Citations[1].URL)
+	}
+}
+
+func TestIntakePlannerRewritesQueryAndInfersScopedFiltersWithoutOverridingCaller(t *testing.T) {
+	var seenQueries []string
+	var seenFilters []map[string]string
+
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			_, _ = w.Write([]byte(`{"documents":[
+				{"document_id":"pol-2026","title":"差旅制度 2026 版","company":"ENT.SZ","year":2026,"doc_type":"policy","category":"policy","visibility":"internal","lifecycle_status":"active","page_count":2},
+				{"document_id":"pol-2024","title":"差旅制度 2024 版","company":"ENT.SZ","year":2024,"doc_type":"policy","category":"policy","visibility":"internal","lifecycle_status":"superseded","page_count":2}
+			]}`))
+		case "/search":
+			var req struct {
+				Query   string            `json:"query"`
+				Filters map[string]string `json:"filters"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			seenQueries = append(seenQueries, req.Query)
+			seenFilters = append(seenFilters, req.Filters)
+			if req.Filters["visibility"] != "internal" {
+				t.Fatalf("caller filter visibility must not be overridden, got %v", req.Filters)
+			}
+			if _, hasKB := req.Filters["knowledge_base_id"]; hasKB {
+				t.Fatalf("planner must never inject knowledge_base_id, got %v", req.Filters)
+			}
+			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"pol-2026:p2:c0","document_id":"pol-2026","text":"w","anchor_text":"超标须由财务负责人审批","locator":{"page":2,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":2.5,"matched_terms":["审批"]}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer retrieval.Close()
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 {
+			if !strings.Contains(req.Messages[1].Content, "pol-2026") {
+				t.Fatalf("intake planner did not receive catalog summary: %s", req.Messages[1].Content)
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"lookup\",\"queries\":[\"住宿 超标 书面审批\",\"差旅 超预算 审批\"],\"filters\":{\"lifecycle_status\":\"active\",\"visibility\":\"public_shareholder\",\"knowledge_base_id\":\"evil\"}}"}}],"usage":{"prompt_tokens":15,"completion_tokens":8,"total_tokens":23}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":\"超标须由财务负责人审批。\",\"citations\":[\"pol-2026:p2:c0\"],\"status\":\"ok\"}"}}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}}`))
+	}))
+	defer model.Close()
+
+	recorder := &fakeTraceRecorder{}
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.WithTraceRecorder(recorder)
+
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"出差住酒店超预算谁批？","filters":{"visibility":"internal"}}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || !strings.Contains(body.Answer, "财务负责人") {
+		t.Fatalf("body = %+v", body)
+	}
+	if len(seenQueries) != 2 || seenQueries[0] != "住宿 超标 书面审批" || seenQueries[1] != "差旅 超预算 审批" {
+		t.Fatalf("expected rewritten sub-queries, got %v", seenQueries)
+	}
+	if seenFilters[0]["lifecycle_status"] != "active" || seenFilters[0]["visibility"] != "internal" {
+		t.Fatalf("expected inferred active + preserved caller visibility, got %v", seenFilters[0])
+	}
+	if len(recorder.traces) != 1 || recorder.traces[0].PromptTokens != 35 || recorder.traces[0].CompletionTokens != 18 {
+		t.Fatalf("expected combined intake+agent tokens in trace, got %+v", recorder.traces)
+	}
+}
+
+func TestIntakeRelaxesInferredFiltersWhenSearchReturnsEmpty(t *testing.T) {
+	searchFilters := make([]map[string]string, 0)
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			_, _ = w.Write([]byte(`{"documents":[
+				{"document_id":"midea-2023","company":"000333.SZ","year":2023,"doc_type":"annual_report","page_count":10},
+				{"document_id":"midea-2024","company":"000333.SZ","year":2024,"doc_type":"annual_report","page_count":10}
+			]}`))
+		case "/search":
+			var req struct {
+				Query   string            `json:"query"`
+				Filters map[string]string `json:"filters"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			searchFilters = append(searchFilters, req.Filters)
+			if req.Filters["year"] == "2023" {
+				_, _ = w.Write([]byte(`{"hits":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"hits":[{"chunk_id":"midea-2024:p199:c0","document_id":"midea-2024","text":"w","anchor_text":"2023年营业成本重述调增29亿元","locator":{"page":199,"line_start":1,"line_end":1},"anchor":{"line_start":1,"line_end":1},"channels":["expanded"],"score":3.0,"matched_terms":["重述"]}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer retrieval.Close()
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 {
+			// Planner mistakenly narrows year to 2023 when the restatement lives in the 2024 report.
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"explain\",\"queries\":[\"2023 营业成本 重述\"],\"filters\":{\"company\":\"000333.SZ\",\"year\":\"2023\"}}"}}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":\"2023年营业成本重述调增29亿元。\",\"citations\":[\"midea-2024:p199:c0\"],\"status\":\"ok\"}"}}]}`))
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"2023年营业成本为什么重述？","filters":{"company":"000333.SZ"}}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || !strings.Contains(body.Answer, "29") {
+		t.Fatalf("expected relaxed filter recovery, got %+v", body)
+	}
+	if len(searchFilters) < 2 || searchFilters[0]["year"] != "2023" || searchFilters[1]["year"] != "" {
+		t.Fatalf("expected initial narrow filter followed by relaxed caller filters, got %v", searchFilters)
+	}
+}
+
+func TestLLMAgentExploresZeroHitSearchViaListDocumentsAndMultiPageRead(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			var req struct {
+				Filters map[string]string `json:"filters"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			if req.Filters["category"] != "policy" {
+				t.Fatalf("list_documents must enforce caller filters, got %v", req.Filters)
+			}
+			_, _ = w.Write([]byte(`{"documents":[{"document_id":"pol-travel-2026","title":"2026版差旅制度","category":"policy","visibility":"internal","lifecycle_status":"active","page_count":2}]}`))
+		case "/search":
+			_, _ = w.Write([]byte(`{"hits":[]}`))
+		case "/read":
+			var req readRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			if req.DocumentID != "pol-travel-2026" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			if req.Page == 1 {
+				_, _ = w.Write([]byte(`{"document_id":"pol-travel-2026","page":1,"line_start":1,"line_end":1,"total_lines":1,"text":"目录：第二页为旺季城市住宿标准","numbered_text":"1: 目录：第二页为旺季城市住宿标准"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"document_id":"pol-travel-2026","page":2,"line_start":1,"line_end":1,"total_lines":1,"text":"三亚、拉萨、丽江等特殊旺季城市住宿上限850元/晚。","numbered_text":"1: 三亚、拉萨、丽江等特殊旺季城市住宿上限850元/晚。"}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer retrieval.Close()
+
+	agentStep := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"lookup\",\"queries\":[\"特殊城市住宿\"]}"}}]}`))
+			return
+		}
+		agentStep++
+		switch agentStep {
+		case 1:
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"l1","type":"function","function":{"name":"list_documents","arguments":"{\"filters\":{\"category\":\"other\"}}"}}]},"finish_reason":"tool_calls"}]}`))
+		case 2:
+			// Even though /search returned 0 hits and caller set filters, pol-travel-2026 is allowed via catalog/list_documents.
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"r1","type":"function","function":{"name":"read_page","arguments":"{\"document_id\":\"pol-travel-2026\",\"page\":1,\"end_page\":2}"}}]},"finish_reason":"tool_calls"}]}`))
+		default:
+			last := req.Messages[len(req.Messages)-1]
+			if !strings.Contains(last.Content, "read:pol-travel-2026:p2:l1-1") {
+				t.Fatalf("expected multi-page read output in tool message, got %s", last.Content)
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":\"特殊旺季城市（三亚、拉萨、丽江）住宿上限为850元/晚。\",\"citations\":[\"read:pol-travel-2026:p2:l1-1\"],\"status\":\"ok\"}"}}]}`))
+		}
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"旺季城市住酒店上限多少？","filters":{"category":"policy"}}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || !strings.Contains(body.Answer, "850") {
+		t.Fatalf("expected zero-hit recovery via exploration tools, got %+v", body)
+	}
+	if len(body.Citations) != 1 || body.Citations[0].Page != 2 || body.Citations[0].DocumentID != "pol-travel-2026" {
+		t.Fatalf("citations = %+v", body.Citations)
+	}
+}
+
+func TestLLMAgentWrapsUpOnFinalStepWithoutToolCalls(t *testing.T) {
+	retrieval := retrievalWithHit(t)
+	defer retrieval.Close()
+
+	agentStep := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Tools) == 0 && agentStep == 0 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"intent\":\"lookup\",\"queries\":[\"营业收入\"]}"}}]}`))
+			return
+		}
+		agentStep++
+		if agentStep == 1 {
+			if len(req.Tools) != 4 {
+				t.Fatalf("step 1 should expose tools, got %d", len(req.Tools))
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"calc","arguments":"{\"expression\":\"42 * 100\"}"}}]},"finish_reason":"tool_calls"}]}`))
+			return
+		}
+		// Final step (step == maxSteps == 2): tools must be omitted and wrap-up nudge appended.
+		if len(req.Tools) != 0 || req.ToolChoice != "" {
+			t.Fatalf("final step must disable tools, got tools=%d tool_choice=%q", len(req.Tools), req.ToolChoice)
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role != "user" || !strings.Contains(last.Content, "Final step reached") {
+			t.Fatalf("expected final step wrap-up reminder, got %+v", last)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"answer\":\"营业收入为42（折合4200）。\",\"citations\":[\"doc:p3:c0\"],\"status\":\"ok\"}"}}]}`))
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithOptions(retrieval.URL, model.URL, true, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"营业收入是多少？"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Status != "ok" || strings.Contains(body.Answer, "未通过校验") || !strings.Contains(body.Answer, "4200") {
+		t.Fatalf("expected successful final-step wrap-up, got %+v", body)
+	}
+}
+
+func TestLLMZeroHitsFallbackDoesNotPanic(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			_, _ = w.Write([]byte(`{"documents":[]}`))
+		case "/search":
+			_, _ = w.Write([]byte(`{"hits":[]}`))
+		}
+	}))
+	defer retrieval.Close()
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer model.Close()
+
+	handler, err := NewHandlerWithLLM(retrieval.URL, model.URL, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"任意问题"}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var body answer
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil {
+		t.Fatalf("unexpected response: %d %s", response.Code, response.Body.String())
+	}
+	if body.Status != "insufficient_evidence" || len(body.Citations) != 0 {
+		t.Fatalf("expected safe insufficient_evidence fallback, got %+v", body)
+	}
+}
+
+func TestListDocumentsEnforcesScopeAndAllowsScopedReadPage(t *testing.T) {
+	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/documents/list":
+			var req struct {
+				Filters map[string]string `json:"filters"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatal(err)
+			}
+			if req.Filters["visibility"] != "public_shareholder" {
+				t.Fatalf("expected forced caller visibility, got %v", req.Filters)
+			}
+			_, _ = w.Write([]byte(`{"documents":[{"document_id":"pub-doc","title":"公开报告","visibility":"public_shareholder","page_count":1}]}`))
+		case "/read":
+			_, _ = w.Write([]byte(`{"document_id":"pub-doc","page":1,"line_start":1,"line_end":1,"total_lines":1,"text":"公开摘要","numbered_text":"1: 公开摘要"}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer retrieval.Close()
+
+	handler, err := NewHandler(retrieval.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callerFilters := map[string]string{"visibility": "public_shareholder"}
+	pool := newEvidencePool(nil, 10)
+
+	listOut := handler.executeTool(t.Context(), "list-scope", "list_documents", `{"filters":{"visibility":"internal"}}`, pool, callerFilters)
+	if !strings.Contains(listOut, "pub-doc") {
+		t.Fatalf("expected pub-doc in list_documents result: %s", listOut)
+	}
+	readAllowed := handler.executeTool(t.Context(), "list-scope", "read_page", `{"document_id":"pub-doc","page":1}`, pool, callerFilters)
+	if !strings.Contains(readAllowed, "公开摘要") {
+		t.Fatalf("expected read_page to succeed for listed document: %s", readAllowed)
+	}
+	readBlocked := handler.executeTool(t.Context(), "list-scope", "read_page", `{"document_id":"secret-doc","page":1}`, pool, callerFilters)
+	if !strings.Contains(readBlocked, "within the request filters") {
+		t.Fatalf("expected read_page to reject unlisted document: %s", readBlocked)
+	}
+}
+
+func TestSanitizePlannedFiltersDropsNonMatchingInferredFilters(t *testing.T) {
+	catalog := []documentSummary{
+		{DocumentID: "midea-2024", Company: "000333.SZ", Year: 2024, DocType: "annual_report"},
+	}
+	caller := map[string]string{"company": "000333.SZ"}
+	inferred := map[string]string{"company": "00700.HK", "year": "2020", "knowledge_base_id": "evil"}
+
+	sanitized := sanitizePlannedFilters(inferred, caller, catalog, true)
+	if sanitized["company"] != "000333.SZ" {
+		t.Fatalf("caller company must win, got %v", sanitized)
+	}
+	if _, hasYear := sanitized["year"]; hasYear {
+		t.Fatalf("hallucinated year matching 0 catalog docs must be dropped, got %v", sanitized)
+	}
+	if _, hasKB := sanitized["knowledge_base_id"]; hasKB {
+		t.Fatalf("knowledge_base_id must never be inferred, got %v", sanitized)
 	}
 }

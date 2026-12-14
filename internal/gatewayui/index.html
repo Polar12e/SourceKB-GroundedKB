@@ -1,0 +1,977 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GroundedKB 可溯源知识库工作台</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --border-soft: #eaeef2;
+      --text: #1f2328;
+      --muted: #57606a;
+      --primary: #0969da;
+      --primary-hover: #0550ae;
+      --ok-bg: #dafbe1;
+      --ok-fg: #116329;
+      --warn-bg: #fff8c5;
+      --warn-fg: #7d4e00;
+      --err-bg: #ffebe9;
+      --err-fg: #cf222e;
+      --neutral-bg: #eff2f5;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .topbar {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-title { font-size: 16px; font-weight: 700; margin: 0; }
+    .brand-sub { font-size: 12px; color: var(--muted); }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .tabs {
+      display: inline-flex;
+      background: var(--neutral-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+    }
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--card);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(31, 35, 40, 0.08);
+    }
+    .token-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .token-input {
+      width: 170px;
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+    .workspace {
+      max-width: 1440px;
+      margin: 16px auto;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: minmax(420px, 1.05fr) minmax(380px, 0.95fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1040px) {
+      .workspace { grid-template-columns: 1fr; }
+      .viewer-panel { position: static !important; }
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #fbfcfd;
+    }
+    .panel-title { font-size: 14px; font-weight: 600; margin: 0; }
+    .panel-body { padding: 16px; }
+    .query-form { display: flex; flex-direction: column; gap: 10px; }
+    .query-row { display: flex; gap: 8px; }
+    .query-input {
+      flex: 1;
+      min-height: 44px;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      font-family: inherit;
+      resize: vertical;
+    }
+    .query-input:focus, select:focus, input:focus {
+      outline: 2px solid rgba(9, 105, 218, 0.25);
+      border-color: var(--primary);
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--neutral-bg); }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+    .filters {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 640px) {
+      .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .field { display: flex; flex-direction: column; gap: 3px; }
+    .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+    .field select, .field input {
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 12px;
+      background: var(--card);
+      color: var(--text);
+    }
+    .examples { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .examples-label { font-size: 12px; color: var(--muted); }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--primary); color: var(--primary); }
+    .result-area { margin-top: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .meta-left, .meta-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-fg); border-color: #a7f3d0; }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: #f2cc60; }
+    .badge-err { background: var(--err-bg); color: var(--err-fg); border-color: #ffcecb; }
+    .badge-neutral { background: var(--neutral-bg); color: var(--muted); border-color: var(--border); }
+    .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    .banner {
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid;
+    }
+    .banner-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: #f2cc60; }
+    .banner-err { background: var(--err-bg); color: var(--err-fg); border-color: #ffcecb; }
+    .banner-neutral { background: var(--neutral-bg); color: var(--text); border-color: var(--border); }
+    .answer-card {
+      background: #fcfdff;
+      border: 1px solid #d8dee4;
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-size: 15px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .section-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 4px 0 0;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .citation-card, .hit-card, .doc-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      background: var(--card);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .citation-card.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.14);
+    }
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .card-title { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .quote {
+      margin: 0;
+      padding: 9px 11px;
+      background: var(--bg);
+      border-left: 3px solid #9ecbff;
+      border-radius: 4px;
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 220px;
+      overflow: auto;
+    }
+    .card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .viewer-panel {
+      position: sticky;
+      top: 74px;
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 94px);
+      min-height: 520px;
+    }
+    .viewer-frame {
+      width: 100%;
+      flex: 1;
+      border: 0;
+      background: #fff;
+    }
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .hidden { display: none !important; }
+    .upload-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .doc-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1 class="brand-title">GroundedKB</h1>
+      <span class="brand-sub">可溯源企业知识库 · 问答 / 检索 / 原文高亮校验</span>
+    </div>
+    <div class="top-actions">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-mode="ask">智能问答 (/ask)</button>
+        <button type="button" class="tab-btn" data-mode="search">片段检索 (/search)</button>
+        <button type="button" class="tab-btn" data-mode="docs">文档库 (/documents)</button>
+      </div>
+      <div class="token-box">
+        <input id="tokenInput" class="token-input" type="password" placeholder="Bearer Token（可选）" title="若开启了 KB_ACCESS_TOKENS，请在此填写" />
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel" id="mainPanel">
+      <div class="panel-head">
+        <h2 class="panel-title" id="panelTitle">智能问答（证据核验 + 确定性拒答）</h2>
+        <span class="mono" id="statusLine">就绪</span>
+      </div>
+
+      <div class="panel-body">
+        <div id="querySection">
+          <form id="queryForm" class="query-form">
+            <div class="query-row">
+              <textarea id="questionInput" class="query-input" rows="2" placeholder="输入问题或检索关键词，例如：2023年营业成本为什么重述？"></textarea>
+              <button id="submitBtn" type="submit" class="btn btn-primary">提问</button>
+            </div>
+
+            <div class="filters">
+              <div class="field">
+                <label for="filterCompany">公司代码 (company)</label>
+                <input id="filterCompany" type="text" list="companyList" placeholder="全部（如 000333.SZ）" />
+                <datalist id="companyList">
+                  <option value="000333.SZ">美的集团</option>
+                  <option value="00700.HK">腾讯控股</option>
+                  <option value="688981.SH">中芯国际 (A股)</option>
+                  <option value="00981.HK">中芯国际 (港股)</option>
+                  <option value="01810.HK">小米集团</option>
+                </datalist>
+              </div>
+              <div class="field">
+                <label for="filterDocId">指定文档 (document_id)</label>
+                <input id="filterDocId" type="text" list="docIdList" placeholder="全部文档" />
+                <datalist id="docIdList"></datalist>
+              </div>
+              <div class="field">
+                <label for="filterCategory">内容域 (category)</label>
+                <select id="filterCategory">
+                  <option value="">全部</option>
+                  <option value="disclosure">disclosure (披露)</option>
+                  <option value="policy">policy (制度)</option>
+                  <option value="governance">governance (治理)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="filterVisibility">可见性 (visibility)</label>
+                <select id="filterVisibility">
+                  <option value="">全部</option>
+                  <option value="public">public</option>
+                  <option value="internal">internal</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="filterLifecycle">时效 (lifecycle)</label>
+                <select id="filterLifecycle">
+                  <option value="">全部</option>
+                  <option value="active">active (现行)</option>
+                  <option value="superseded">superseded (已废止)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="topKInput">Top K</label>
+                <input id="topKInput" type="number" min="1" max="50" value="5" />
+              </div>
+            </div>
+
+            <div class="examples">
+              <span class="examples-label">示例：</span>
+              <button type="button" class="chip" data-q="2023年营业成本为什么重述？">2023年营业成本为什么重述？</button>
+              <button type="button" class="chip" data-q="美的集团2024年营业总收入和营业成本分别是多少？" data-company="000333.SZ">美的2024营收与成本</button>
+              <button type="button" class="chip" data-q="腾讯2025年全年总收入是多少？" data-company="00700.HK">腾讯2025全年总收入</button>
+              <button type="button" class="chip" data-q="中芯国际2025年营业收入是多少？" data-company="688981.SH">中芯国际2025营业收入</button>
+              <button type="button" class="chip" data-q="员工出差每天火星驻留补贴上限是多少？">无依据拒答测试</button>
+            </div>
+          </form>
+
+          <div id="resultArea" class="result-area">
+            <div class="empty-state">输入问题后点击「提问」，可直接在下方阅读答案、核对原文引用并在右侧预览高亮页。</div>
+          </div>
+        </div>
+
+        <div id="docsSection" class="hidden">
+          <form id="uploadForm" class="query-form">
+            <div class="upload-grid">
+              <div class="field">
+                <label for="docFile">选择文件（PDF / MD / TXT）</label>
+                <input id="docFile" type="file" accept=".pdf,.md,.markdown,.txt" required />
+              </div>
+              <div class="field">
+                <label for="docTitle">文档标题 *</label>
+                <input id="docTitle" type="text" placeholder="例如：2026年差旅管理制度" required />
+              </div>
+              <div class="field">
+                <label for="docCategory">category</label>
+                <select id="docCategory">
+                  <option value="">默认</option>
+                  <option value="disclosure">disclosure</option>
+                  <option value="policy">policy</option>
+                  <option value="governance">governance</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="docVisibility">visibility</label>
+                <select id="docVisibility">
+                  <option value="">默认</option>
+                  <option value="public">public</option>
+                  <option value="internal">internal</option>
+                </select>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button id="uploadBtn" type="submit" class="btn btn-primary">上传并异步入库</button>
+              <button id="refreshDocsBtn" type="button" class="btn">刷新文档列表</button>
+              <span class="mono" id="uploadStatus"></span>
+            </div>
+          </form>
+          <div id="docList" class="doc-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel viewer-panel">
+      <div class="panel-head">
+        <h2 class="panel-title" id="viewerTitle">原文定位预览</h2>
+        <div class="card-actions">
+          <a id="viewerOpenNew" class="btn btn-sm hidden" target="_blank" rel="noopener">新窗口打开</a>
+          <a id="viewerOpenFile" class="btn btn-sm btn-primary hidden" target="_blank" rel="noopener">原文件</a>
+        </div>
+      </div>
+      <div id="viewerPlaceholder" class="empty-state">
+        点击任意引用或检索结果中的「定位原文」，这里会直接高亮对应页码与行区间。
+      </div>
+      <iframe id="viewerFrame" class="viewer-frame hidden" title="GroundedKB 原文定位预览"></iframe>
+    </aside>
+  </main>
+
+  <script>
+    (() => {
+      const state = {
+        mode: "ask",
+        activeViewerURL: "",
+        docsLoaded: false,
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const tokenInput = $("tokenInput");
+      const savedToken = sessionStorage.getItem("groundedkb_token") || "";
+      if (savedToken) tokenInput.value = savedToken;
+      tokenInput.addEventListener("change", () => {
+        const v = tokenInput.value.trim();
+        if (v) sessionStorage.setItem("groundedkb_token", v);
+        else sessionStorage.removeItem("groundedkb_token");
+      });
+
+      function authHeaders(extra = {}) {
+        const headers = { ...extra };
+        const token = tokenInput.value.trim();
+        if (token) headers["Authorization"] = "Bearer " + token;
+        return headers;
+      }
+
+      function normalizeLocalURL(raw) {
+        if (!raw) return "";
+        try {
+          const parsed = new URL(raw, window.location.origin);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+          if (
+            parsed.hostname === "127.0.0.1" ||
+            parsed.hostname === "localhost" ||
+            parsed.origin === window.location.origin
+          ) {
+            return parsed.pathname + parsed.search + parsed.hash;
+          }
+          return parsed.href;
+        } catch {
+          return "";
+        }
+      }
+
+      function buildViewPath(docId, page, lineStart, lineEnd) {
+        const base = "/documents/" + encodeURIComponent(docId) + "/view";
+        const params = new URLSearchParams({ page: String(page || 1) });
+        if (lineStart > 0) params.set("line_start", String(lineStart));
+        if (lineEnd > 0) params.set("line_end", String(lineEnd));
+        const hash = lineStart > 0 ? "#L" + lineStart : "";
+        return base + "?" + params.toString() + hash;
+      }
+
+      function buildFilePath(docId, page) {
+        const p = page > 0 ? "#page=" + page : "";
+        return "/documents/" + encodeURIComponent(docId) + "/file" + p;
+      }
+
+      function setMode(mode) {
+        state.mode = mode;
+        document.querySelectorAll(".tab-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.mode === mode);
+        });
+        const isDocs = mode === "docs";
+        $("querySection").classList.toggle("hidden", isDocs);
+        $("docsSection").classList.toggle("hidden", !isDocs);
+        if (mode === "ask") {
+          $("panelTitle").textContent = "智能问答（证据核验 + 确定性拒答）";
+          $("submitBtn").textContent = "提问";
+        } else if (mode === "search") {
+          $("panelTitle").textContent = "片段检索（多通道召回 + 锚点定位）";
+          $("submitBtn").textContent = "检索";
+        } else {
+          $("panelTitle").textContent = "文档库与异步入库";
+          loadDocuments();
+        }
+      }
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => setMode(btn.dataset.mode));
+      });
+
+      document.querySelectorAll(".chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          $("questionInput").value = chip.dataset.q || "";
+          $("filterCompany").value = chip.dataset.company || "";
+          $("filterDocId").value = "";
+          if (state.mode === "docs") setMode("ask");
+          runQuery();
+        });
+      });
+
+      $("questionInput").addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          runQuery();
+        }
+      });
+
+      $("queryForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        runQuery();
+      });
+
+      function collectFilters() {
+        const filters = {};
+        const pairs = [
+          ["company", $("filterCompany").value],
+          ["document_id", $("filterDocId").value],
+          ["category", $("filterCategory").value],
+          ["visibility", $("filterVisibility").value],
+          ["lifecycle_status", $("filterLifecycle").value],
+        ];
+        for (const [k, v] of pairs) {
+          if (v && v.trim()) filters[k] = v.trim();
+        }
+        return filters;
+      }
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      function openViewer(docId, page, lineStart, lineEnd, customUrl) {
+        const viewURL = normalizeLocalURL(customUrl) || buildViewPath(docId, page, lineStart, lineEnd);
+        const fileURL = buildFilePath(docId, page);
+        state.activeViewerURL = viewURL;
+
+        $("viewerTitle").textContent = docId + " · 第 " + page + " 页" + (lineStart ? " (L" + lineStart + "-" + (lineEnd || lineStart) + ")" : "");
+        const openNew = $("viewerOpenNew");
+        const openFile = $("viewerOpenFile");
+        openNew.href = viewURL;
+        openNew.classList.remove("hidden");
+        openFile.href = fileURL;
+        openFile.classList.remove("hidden");
+
+        document.querySelectorAll(".citation-card, .hit-card").forEach((c) => {
+          c.classList.toggle("active", c.dataset.viewUrl === viewURL);
+        });
+
+        const frame = $("viewerFrame");
+        const placeholder = $("viewerPlaceholder");
+        if (tokenInput.value.trim()) {
+          fetch(viewURL, { headers: authHeaders() })
+            .then((r) => (r.ok ? r.text() : Promise.reject(new Error("HTTP " + r.status))))
+            .then((html) => {
+              frame.srcdoc = html;
+              placeholder.classList.add("hidden");
+              frame.classList.remove("hidden");
+            })
+            .catch((err) => {
+              frame.classList.add("hidden");
+              placeholder.classList.remove("hidden");
+              placeholder.textContent = "受保护文档无法直接内嵌预览（" + err.message + "），请检查 Token 或点击右上角「新窗口打开」。";
+            });
+          return;
+        }
+        frame.removeAttribute("srcdoc");
+        frame.src = viewURL;
+        placeholder.classList.add("hidden");
+        frame.classList.remove("hidden");
+      }
+
+      function splitWarningPrefix(text) {
+        const prefixes = [
+          { tag: "【当前为抽取式基线，尚未接入 LLM 生成】", kind: "warn" },
+          { tag: "【LLM 调用未通过校验，以下为抽取式回答】", kind: "warn" },
+          { tag: "【未检索到可引用的证据，已拒答】", kind: "neutral" },
+          { tag: "【证据未通过定位校验，已拒答】", kind: "err" },
+          { tag: "【证据不足，已拒答】", kind: "neutral" },
+        ];
+        const trimmed = (text || "").trim();
+        for (const p of prefixes) {
+          if (trimmed.startsWith(p.tag)) {
+            return {
+              banner: p.tag.replace(/^【|】$/g, ""),
+              kind: p.kind,
+              body: trimmed.slice(p.tag.length).trim(),
+            };
+          }
+        }
+        return { banner: "", kind: "", body: trimmed };
+      }
+
+      function statusMeta(status) {
+        switch (status) {
+          case "ok":
+            return { label: "ok · 已核验证据作答", cls: "badge-ok" };
+          case "conflicting_evidence":
+            return { label: "conflicting_evidence · 多口径冲突", cls: "badge-warn" };
+          case "insufficient_evidence":
+            return { label: "insufficient_evidence · 证据不足拒答", cls: "badge-neutral" };
+          case "unverified":
+            return { label: "unverified · 定位未通过校验", cls: "badge-err" };
+          default:
+            return { label: status || "unknown", cls: "badge-err" };
+        }
+      }
+
+      function renderError(message, statusCode) {
+        const area = $("resultArea");
+        area.replaceChildren();
+        const box = el("div", "banner banner-err", (statusCode ? "HTTP " + statusCode + " · " : "") + message);
+        area.appendChild(box);
+      }
+
+      function renderAskResult(data, elapsedMs) {
+        const area = $("resultArea");
+        area.replaceChildren();
+
+        const metaBar = el("div", "meta-bar");
+        const left = el("div", "meta-left");
+        const st = statusMeta(data.status);
+        left.appendChild(el("span", "badge " + st.cls, st.label));
+        left.appendChild(el("span", "mono", Math.round(elapsedMs) + " ms"));
+        const right = el("div", "meta-right");
+        if (data.trace_id) {
+          const traceEl = el("span", "mono", "trace: " + data.trace_id);
+          right.appendChild(traceEl);
+        }
+        metaBar.append(left, right);
+        area.appendChild(metaBar);
+
+        const parsed = splitWarningPrefix(data.answer);
+        if (parsed.banner) {
+          const bClass = parsed.kind === "warn" ? "banner banner-warn" : parsed.kind === "err" ? "banner banner-err" : "banner banner-neutral";
+          area.appendChild(el("div", bClass, parsed.banner));
+        }
+
+        const answerBox = el("div", "answer-card", parsed.body || "(空回答)");
+        area.appendChild(answerBox);
+
+        const citations = Array.isArray(data.citations) ? data.citations : [];
+        area.appendChild(el("div", "section-title", "可核验引用 (" + citations.length + ")"));
+
+        if (citations.length === 0) {
+          area.appendChild(el("div", "banner banner-neutral", "本次未返回任何引用（拒答路径不会伪造引用）。"));
+          return;
+        }
+
+        citations.forEach((cit, idx) => {
+          const card = el("div", "citation-card");
+          const viewURL = normalizeLocalURL(cit.url) || buildViewPath(cit.document_id, cit.page, cit.line_start, cit.line_end);
+          card.dataset.viewUrl = viewURL;
+
+          const top = el("div", "card-top");
+          const title = el("div", "card-title");
+          title.appendChild(el("span", "badge badge-neutral", "#" + (idx + 1)));
+          title.appendChild(el("span", "", cit.document_id));
+          title.appendChild(el("span", "mono", "第 " + cit.page + " 页 · L" + cit.line_start + "-" + cit.line_end));
+          top.appendChild(title);
+
+          const actions = el("div", "card-actions");
+          const previewBtn = el("button", "btn btn-sm btn-primary", "右侧定位原文");
+          previewBtn.type = "button";
+          previewBtn.addEventListener("click", () => openViewer(cit.document_id, cit.page, cit.line_start, cit.line_end, cit.url));
+          actions.appendChild(previewBtn);
+
+          const newTab = el("a", "btn btn-sm", "高亮页");
+          newTab.href = viewURL;
+          newTab.target = "_blank";
+          newTab.rel = "noopener";
+          actions.appendChild(newTab);
+
+          const pdfLink = el("a", "btn btn-sm", "原文件");
+          pdfLink.href = buildFilePath(cit.document_id, cit.page);
+          pdfLink.target = "_blank";
+          pdfLink.rel = "noopener";
+          actions.appendChild(pdfLink);
+
+          top.appendChild(actions);
+          card.appendChild(top);
+          card.appendChild(el("pre", "quote", cit.quote || ""));
+          area.appendChild(card);
+        });
+
+        const first = citations[0];
+        openViewer(first.document_id, first.page, first.line_start, first.line_end, first.url);
+      }
+
+      function renderSearchResult(data, elapsedMs) {
+        const area = $("resultArea");
+        area.replaceChildren();
+
+        const hits = Array.isArray(data.hits) ? data.hits : [];
+        const metaBar = el("div", "meta-bar");
+        const left = el("div", "meta-left");
+        left.appendChild(el("span", "badge badge-ok", "命中 " + hits.length + " 条 chunk"));
+        left.appendChild(el("span", "mono", Math.round(elapsedMs) + " ms"));
+        metaBar.appendChild(left);
+        area.appendChild(metaBar);
+
+        if (hits.length === 0) {
+          area.appendChild(el("div", "banner banner-neutral", "未检索到匹配片段。"));
+          return;
+        }
+
+        hits.forEach((hit, idx) => {
+          const loc = hit.locator || {};
+          const anc = hit.anchor || {};
+          const ls = anc.line_start || loc.line_start || 1;
+          const le = anc.line_end || loc.line_end || ls;
+          const page = loc.page || 1;
+          const viewURL = buildViewPath(hit.document_id, page, ls, le);
+
+          const card = el("div", "hit-card");
+          card.dataset.viewUrl = viewURL;
+
+          const top = el("div", "card-top");
+          const title = el("div", "card-title");
+          title.appendChild(el("span", "badge badge-neutral", "#" + (idx + 1)));
+          title.appendChild(el("span", "mono", hit.chunk_id));
+          title.appendChild(el("span", "mono", "第 " + page + " 页 · L" + ls + "-" + le));
+          if (loc.section) title.appendChild(el("span", "badge badge-neutral", loc.section));
+          if (typeof hit.score === "number") title.appendChild(el("span", "mono", "score " + hit.score.toFixed(4)));
+          (hit.channels || []).forEach((ch) => title.appendChild(el("span", "badge badge-ok", ch)));
+          top.appendChild(title);
+
+          const actions = el("div", "card-actions");
+          const previewBtn = el("button", "btn btn-sm btn-primary", "右侧定位");
+          previewBtn.type = "button";
+          previewBtn.addEventListener("click", () => openViewer(hit.document_id, page, ls, le));
+          actions.appendChild(previewBtn);
+          top.appendChild(actions);
+          card.appendChild(top);
+
+          card.appendChild(el("pre", "quote", hit.anchor_text || hit.text || ""));
+          if (Array.isArray(hit.matched_terms) && hit.matched_terms.length > 0) {
+            card.appendChild(el("div", "mono", "命中词元: " + hit.matched_terms.join(" / ")));
+          }
+          area.appendChild(card);
+        });
+
+        const first = hits[0];
+        const fl = first.locator || {};
+        const fa = first.anchor || {};
+        openViewer(first.document_id, fl.page || 1, fa.line_start || fl.line_start || 1, fa.line_end || fl.line_end || 1);
+      }
+
+      async function runQuery() {
+        const text = $("questionInput").value.trim();
+        if (!text) {
+          renderError("请输入问题或检索关键词");
+          return;
+        }
+        const topK = Math.min(50, Math.max(1, parseInt($("topKInput").value || "5", 10) || 5));
+        const filters = collectFilters();
+        const isAsk = state.mode === "ask";
+        const endpoint = isAsk ? "/ask" : "/search";
+        const payload = isAsk
+          ? { question: text, filters, top_k: topK }
+          : { query: text, filters, top_k: topK };
+
+        $("submitBtn").disabled = true;
+        $("statusLine").textContent = isAsk ? "请求 Agent 生成与校验中..." : "检索中...";
+        const t0 = performance.now();
+        try {
+          const resp = await fetch(endpoint, {
+            method: "POST",
+            headers: authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(payload),
+          });
+          const elapsed = performance.now() - t0;
+          const body = await resp.json().catch(() => null);
+          if (!resp.ok) {
+            const msg = body && body.error && body.error.message ? body.error.message : "请求失败";
+            renderError(msg, resp.status);
+            $("statusLine").textContent = "失败 (" + resp.status + ")";
+            return;
+          }
+          if (isAsk) renderAskResult(body || {}, elapsed);
+          else renderSearchResult(body || {}, elapsed);
+          $("statusLine").textContent = "完成 · " + Math.round(elapsed) + " ms";
+        } catch (err) {
+          renderError("网络错误：" + err.message);
+          $("statusLine").textContent = "网络异常";
+        } finally {
+          $("submitBtn").disabled = false;
+        }
+      }
+
+      function documentStatus(d) {
+        if (d.status !== "ready") return d.status || "未知";
+        if (d.index_status === "visible") return "已可检索";
+        if (d.index_status === "retrying") return "刷新失败，自动重试中（已尝试 " + d.index_attempts + " 次）";
+        return d.index_status === "pending" ? "已入库，等待检索刷新" : "已入库，检索状态未知";
+      }
+
+      async function loadDocuments(quiet = false) {
+        const listEl = $("docList");
+        const datalist = $("docIdList");
+        try {
+          const resp = await fetch("/documents", { headers: authHeaders() });
+          if (!resp.ok) {
+            if (!quiet) {
+              listEl.replaceChildren(el("div", "banner banner-warn", "无法获取文档列表（HTTP " + resp.status + "）。若单独运行了本地无数据库栈，问答与检索仍可正常使用。"));
+            }
+            return;
+          }
+          const data = await resp.json();
+          const docs = Array.isArray(data.documents) ? data.documents : [];
+          datalist.replaceChildren();
+          docs.forEach((d) => {
+            const opt = document.createElement("option");
+            opt.value = d.document_id;
+            opt.textContent = d.title || d.document_id;
+            datalist.appendChild(opt);
+          });
+          state.docsLoaded = true;
+          if (quiet) return;
+
+          listEl.replaceChildren();
+          if (docs.length === 0) {
+            listEl.appendChild(el("div", "banner banner-neutral", "暂无已入库文档。"));
+            return;
+          }
+          docs.forEach((d) => {
+            const card = el("div", "doc-card");
+            const top = el("div", "card-top");
+            const title = el("div", "card-title");
+            title.appendChild(el("span", "", d.title || d.document_id));
+            title.appendChild(el("span", "mono", d.document_id));
+            const searchable = d.status === "ready" && d.index_status === "visible";
+            const stCls = searchable ? "badge-ok" : d.status === "failed" ? "badge-err" : "badge-warn";
+            title.appendChild(el("span", "badge " + stCls, documentStatus(d)));
+            top.appendChild(title);
+
+            const actions = el("div", "card-actions");
+            const filterBtn = el("button", "btn btn-sm", "限定此文档提问");
+            filterBtn.type = "button";
+            filterBtn.disabled = !searchable;
+            filterBtn.addEventListener("click", () => {
+              $("filterDocId").value = d.document_id;
+              $("filterCompany").value = "";
+              setMode("ask");
+              $("questionInput").focus();
+            });
+            actions.appendChild(filterBtn);
+
+            if (d.status === "ready") {
+              const viewBtn = el("button", "btn btn-sm btn-primary", "浏览第 1 页");
+              viewBtn.type = "button";
+              viewBtn.addEventListener("click", () => openViewer(d.document_id, 1, 0, 0));
+              actions.appendChild(viewBtn);
+            }
+            top.appendChild(actions);
+            card.appendChild(top);
+
+            const tags = [
+              d.company ? "company=" + d.company : "",
+              d.year ? "year=" + d.year : "",
+              d.page_count ? d.page_count + " 页" : "",
+              d.category ? "category=" + d.category : "",
+              d.visibility ? "visibility=" + d.visibility : "",
+              d.lifecycle_status ? "lifecycle=" + d.lifecycle_status : "",
+            ].filter(Boolean);
+            card.appendChild(el("div", "mono", tags.join(" · ")));
+            listEl.appendChild(card);
+          });
+        } catch (err) {
+          if (!quiet) {
+            listEl.replaceChildren(el("div", "banner banner-err", "加载文档列表失败：" + err.message));
+          }
+        }
+      }
+
+      $("refreshDocsBtn").addEventListener("click", () => loadDocuments(false));
+
+      $("uploadForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fileInput = $("docFile");
+        if (!fileInput.files || !fileInput.files[0]) return;
+        const formData = new FormData();
+        formData.append("file", fileInput.files[0]);
+        formData.append("title", $("docTitle").value.trim());
+        if ($("docCategory").value) formData.append("category", $("docCategory").value);
+        if ($("docVisibility").value) formData.append("visibility", $("docVisibility").value);
+
+        $("uploadBtn").disabled = true;
+        $("uploadStatus").textContent = "上传中...";
+        try {
+          const resp = await fetch("/documents", {
+            method: "POST",
+            headers: authHeaders(),
+            body: formData,
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            const msg = data.error && data.error.message ? data.error.message : "HTTP " + resp.status;
+            $("uploadStatus").textContent = "失败: " + msg;
+            return;
+          }
+          $("uploadStatus").textContent = "已入队: " + data.document_id + " (" + data.status + ")";
+          loadDocuments(false);
+          const docId = data.document_id;
+          let tries = 0;
+          const poll = setInterval(async () => {
+            tries += 1;
+            if (tries > 120) { clearInterval(poll); loadDocuments(true); return; }
+            const r = await fetch("/documents/" + encodeURIComponent(docId), { headers: authHeaders() });
+            if (!r.ok) { clearInterval(poll); return; }
+            const d = await r.json();
+            $("uploadStatus").textContent = docId + " · " + documentStatus(d);
+            if (d.index_status === "visible" || d.status === "failed") {
+              clearInterval(poll);
+              loadDocuments(false);
+            }
+          }, 1500);
+        } catch (err) {
+          $("uploadStatus").textContent = "异常: " + err.message;
+        } finally {
+          $("uploadBtn").disabled = false;
+        }
+      });
+
+      loadDocuments(true);
+    })();
+  </script>
+</body>
+</html>

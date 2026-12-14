@@ -3,6 +3,14 @@
 检索与问答质量评测入口。问答 runner 通过 [共享启动器](../scripts/local_stack.py) 在独立端口运行服务，也可以使用 `--ask-url` 请求已经在运行的服务。生成的报告统一放在 `eval-results/`。
 
 
+## 答案事实与引用核验
+
+`make eval-ask` 和 `make eval-ask-v2` 对照原始页文本逐条检查引用。使用 `--ask-url` 时也要提供与目标库一致的 `--corpus`。行号按去掉空白行后的 1 起始序号计算。引用文字必须与所指行一致，不能覆盖标注的干扰区间。正题要求全部标准证据都被覆盖。`acceptable_evidence` 计入引用精确率。
+
+简单题沿用 `expected.value` 与 `unit`。复合题用 `expected.facts` 逐项标注。每项有名称、期望值、单位，可指定 `subject`、`period`、表头 `column` 与从 0 开始的 `evidence_index`（默认引用第一条标准证据）。数值使用 Decimal 比较，支持千分位、全角百分号和小数尾零，单位须符合题目要求。计算题用 `calculation` 声明两个带来源的操作数，支持差值、同比百分数、求占比金额和按比例上浮。例子见 [v2 题集](datasets/enterprise_kb_v2.json) 中的 v2-q01、v2-q09 和 v2-q11。
+
+JSON 报告中的 `facts` 分别记录 `answer_match` 和 `evidence_match`。两者均通过才计入 `fact_accuracy`。负题单独计算拒答，调用失败的正题仍计入事实总数。未标注事实的检索题不能用引用命中代替答案正确。当前规则只评价已标注的事实、字面表达和计算结果，无法判断任意改写、额外断言或模型内部计算过程。新旧评测口径有差异，比较模型时应使用相同代码和题集重跑。
+
 ## 合法答案页判定
 
 - **canonical `gold_evidence`**：首选证据页，必须包含完整事实（主体、期间、数值/单位/结论），用于 Recall。
@@ -26,7 +34,7 @@
 | 文件 | 内容 |
 |---|---|
 | `datasets/finance_midea_v1.json` | 10 条 Midea 2024 EvalCase（q01–q10），page/line Gold Evidence |
-| `datasets/finance_crossdoc_v1.json` | 40 条跨文档 EvalCase（美的/腾讯/中芯），含 `acceptable_evidence` 与 `hard_negatives` |
+| `datasets/finance_crossdoc_v1.json` | 100 条跨文档 EvalCase（90 条检索/多跳计算 + 10 条 `negative` 拒答，覆盖美的/腾讯/中芯/小米），含 `expected.facts`、`acceptable_evidence` 与 `hard_negatives` |
 | `datasets/enterprise_kb_v1.json` | 13 条企业知识库样例 EvalCase（内部政策、公司章程、财务披露、可见性隔离与 `negative` 拒答），配合 `eval/fixtures/enterprise_*` 使用 |
 | `datasets/enterprise_kb_v2.json` | 18 条 M2 进阶 EvalCase（多行表格原子切分、口语政策词表、新旧版本隔离、跨文档/同比增长 `calc` 计算与诱饵负例拒答），配合 `eval/fixtures/enterprise_v2_*` 使用 |
 
@@ -59,7 +67,7 @@ make eval-ab
 make eval-crossdoc
 ```
 
-40 题、10 份文档（2201 页），按 company/split 分组。启用 [语义编排](../deploy/README.md) 后，用财报库的 `DATABASE_URL` 运行以下命令。报告记录每题命中通路、查询延迟和带过滤的 HNSW 执行计划。跨文档报告的 nDCG@10 使用实际获取的前 10 条，Hit/Recall 仍按前 4 条计算。
+100 题（90 条检索与跨文档对比/计算题 + 10 条 `negative` 拒答题）、10 份文档（2201 页，覆盖美的/腾讯/中芯/小米），按 company/split 分组。启用 [语义编排](../deploy/README.md) 后，用财报库的 `DATABASE_URL` 运行以下命令。报告记录每题命中通路、查询延迟和带过滤的 HNSW 执行计划。跨文档报告的 nDCG@10 使用实际获取的前 10 条，Hit/Recall 仍按前 4 条计算（`negative` 用例仍校验过滤正确性，但不计入检索 Hit/Recall 均值）。
 
 ```bash
 .venv/bin/python -m eval.run_crossdoc \
@@ -118,6 +126,6 @@ set -a && . ./.env && set +a && \
 
 ## 后续
 
-- 补腾讯/中芯/小米的跨文档题（M1 10 文档）；
+- 100 题扩展已完成（补齐小米 20 题、跨文档计算与 `negative` 拒答各分层）；
 - 对照旧项目 baseline 记录；
 - 接 citation/faithfulness/abstention。

@@ -112,3 +112,40 @@ def test_chunk_hit_requires_anchor_overlap() -> None:
     assert metrics.chunk_hit_at_k == 0.0
     assert metrics.rank == 1
     assert metrics.chunk_rank is None
+
+
+def test_run_crossdoc_excludes_negative_cases_from_retrieval_averages() -> None:
+    from core.retrieval.chunking import Page
+    from core.retrieval.config import load_config
+    from core.retrieval.documents import DocumentMeta
+    from eval.run_crossdoc import channel_overall, run_channel
+
+    pages = [Page(document_id="doc-a", page=1, text="小米集团2025年研发人员共有25457人")]
+    documents = {
+        "doc-a": DocumentMeta(document_id="doc-a", company="01810.HK", year=2025, doc_type="annual_report"),
+    }
+    cases = [
+        {
+            "case_id": "pos-1",
+            "question": "小米集团2025年研发人员多少人？",
+            "type": "lookup",
+            "filters": {"company": "01810.HK"},
+            "gold_evidence": [{"document_id": "doc-a", "page": 1, "line_start": 1, "line_end": 1}],
+            "split": "dev",
+        },
+        {
+            "case_id": "neg-1",
+            "question": "比亚迪2025年销量多少？",
+            "type": "negative",
+            "filters": {"company": "01810.HK"},
+            "gold_evidence": [],
+            "split": "holdout",
+        },
+    ]
+
+    row = run_channel("bm25", pages, documents, load_config(), cases, top_k=4)
+    overall = channel_overall(row)
+    assert row["filter_ok"] is True
+    assert overall["n"] == 1
+    assert overall["hit_at_k"] == 1.0
+    assert any(item.get("negative") is True for item in row["cases"])

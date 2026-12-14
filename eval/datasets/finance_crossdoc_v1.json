@@ -36,7 +36,25 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "会计准则依据",
+          "value": "解释18号",
+          "unit": "",
+          "evidence_index": 1
+        },
+        {
+          "name": "2023年营业成本调整金额",
+          "subject": "营业成本",
+          "period": "2023",
+          "value": "2928031",
+          "unit": "千元",
+          "evidence_index": 1
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q02",
@@ -69,7 +87,19 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年营业成本影响金额",
+          "subject": "营业成本",
+          "period": "2023",
+          "value": "2928031",
+          "unit": "千元",
+          "evidence_index": 1
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q03",
@@ -90,7 +120,17 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年营业收入",
+          "value": "407149600",
+          "unit": "千元",
+          "evidence_index": 0
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q04",
@@ -111,7 +151,17 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年营业成本",
+          "value": "299584935",
+          "unit": "千元",
+          "evidence_index": 0
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q05",
@@ -132,7 +182,17 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年归母净利润",
+          "value": "38537237",
+          "unit": "千元",
+          "evidence_index": 0
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q06",
@@ -153,7 +213,17 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年经营活动现金流量净额",
+          "value": "60511572",
+          "unit": "千元",
+          "evidence_index": 0
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q07",
@@ -174,7 +244,17 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年末资产总计",
+          "value": "604351853",
+          "unit": "千元",
+          "evidence_index": 0
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q08",
@@ -195,7 +275,17 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年末负债合计",
+          "value": "376684462",
+          "unit": "千元",
+          "evidence_index": 0
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q09",
@@ -222,7 +312,31 @@
       "doc_type": "annual_report"
     },
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年毛利率",
+          "value": "26.42%",
+          "unit": "%",
+          "calculation": {
+            "operation": "margin_pct",
+            "operands": [
+              {
+                "value": "407149600",
+                "unit": "千元",
+                "evidence_index": 1
+              },
+              {
+                "value": "299584935",
+                "unit": "千元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    }
   },
   {
     "case_id": "midea-q10",
@@ -248,8 +362,45 @@
       "year": "2024",
       "doc_type": "annual_report"
     },
-    "acceptable_evidence": [],
-    "hard_negatives": []
+    "acceptable_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 149,
+        "line_start": 6,
+        "line_end": 6
+      },
+      {
+        "document_id": "midea-2024",
+        "page": 289,
+        "line_start": 21,
+        "line_end": 28
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年资产负债率",
+          "value": "62.33%",
+          "unit": "%",
+          "calculation": {
+            "operation": "ratio_pct",
+            "operands": [
+              {
+                "value": "376684462",
+                "unit": "千元",
+                "evidence_index": 1
+              },
+              {
+                "value": "604351853",
+                "unit": "千元",
+                "evidence_index": 0
+              }
+            ]
+          }
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-01",
@@ -295,7 +446,16 @@
         "line_start": 3,
         "line_end": 8
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年年度收入",
+          "value": "7518",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-02",
@@ -316,7 +476,16 @@
     ],
     "split": "dev",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年毛利",
+          "value": "4226",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-03",
@@ -344,7 +513,16 @@
         "line_end": 19
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年权益持有人应占盈利",
+          "value": "2248.42",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-04",
@@ -372,7 +550,16 @@
         "line_end": 4
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q4收入",
+          "value": "1944",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-05",
@@ -400,7 +587,16 @@
         "line_end": 18
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年末期每股股息",
+          "value": "5.30",
+          "unit": "港元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-06",
@@ -421,7 +617,16 @@
     ],
     "split": "dev",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年增值服务收入",
+          "value": "3693",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-07",
@@ -441,7 +646,14 @@
       }
     ],
     "split": "dev",
-    "acceptable_evidence": [],
+    "acceptable_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 194,
+        "line_start": 21,
+        "line_end": 26
+      }
+    ],
     "hard_negatives": [
       {
         "document_id": "tencent-2025",
@@ -455,7 +667,16 @@
         "line_start": 57,
         "line_end": 57
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年营销服务收入",
+          "value": "1450",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-08",
@@ -475,7 +696,14 @@
       }
     ],
     "split": "dev",
-    "acceptable_evidence": [],
+    "acceptable_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 194,
+        "line_start": 21,
+        "line_end": 26
+      }
+    ],
     "hard_negatives": [
       {
         "document_id": "tencent-2025",
@@ -495,7 +723,16 @@
         "line_start": 13,
         "line_end": 13
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年金融科技及企业服务收入",
+          "value": "2294",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025-09",
@@ -516,7 +753,16 @@
     ],
     "split": "holdout",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年利息收入",
+          "value": "169",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025h1-01",
@@ -544,7 +790,16 @@
         "line_end": 14
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q2收入",
+          "value": "1845",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025h1-02",
@@ -565,7 +820,16 @@
     ],
     "split": "dev",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q2毛利",
+          "value": "1050",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025h1-03",
@@ -599,7 +863,16 @@
         "line_end": 12
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q2权益持有人应占盈利",
+          "value": "556.28",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2025h1-04",
@@ -620,7 +893,16 @@
     ],
     "split": "holdout",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q2销售及市场推广开支",
+          "value": "94",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2026h1-01",
@@ -648,7 +930,16 @@
         "line_end": 14
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026年Q2收入",
+          "value": "2048",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "tencent-2026h1-02",
@@ -669,7 +960,16 @@
     ],
     "split": "holdout",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026年Q2经营盈利",
+          "value": "673",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2023-01",
@@ -695,6 +995,12 @@
         "page": 30,
         "line_start": 10,
         "line_end": 20
+      },
+      {
+        "document_id": "smic-2023",
+        "page": 29,
+        "line_start": 5,
+        "line_end": 17
       }
     ],
     "hard_negatives": [
@@ -710,7 +1016,16 @@
         "line_start": 1,
         "line_end": 5
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年收入",
+          "value": "63.2",
+          "unit": "亿美元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2023-02",
@@ -736,6 +1051,12 @@
         "page": 30,
         "line_start": 10,
         "line_end": 20
+      },
+      {
+        "document_id": "smic-2023",
+        "page": 16,
+        "line_start": 10,
+        "line_end": 11
       }
     ],
     "hard_negatives": [
@@ -751,7 +1072,16 @@
         "line_start": 1,
         "line_end": 5
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年毛利率",
+          "value": "19.3%",
+          "unit": "%"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2023-03",
@@ -785,7 +1115,16 @@
         "line_start": 1,
         "line_end": 5
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年末总资产",
+          "value": "478",
+          "unit": "亿美元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2023-04",
@@ -801,7 +1140,7 @@
         "document_id": "smic-2023",
         "page": 11,
         "line_start": 12,
-        "line_end": 12
+        "line_end": 13
       }
     ],
     "split": "holdout",
@@ -819,7 +1158,16 @@
         "line_start": 1,
         "line_end": 5
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年末拥有人应占权益",
+          "value": "201",
+          "unit": "亿美元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2023-05",
@@ -840,7 +1188,16 @@
     ],
     "split": "holdout",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年折合8吋月产能",
+          "value": "80.6",
+          "unit": "万片"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2024-01",
@@ -868,7 +1225,16 @@
         "line_end": 20
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年销售收入",
+          "value": "80.3",
+          "unit": "亿美元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2024-02",
@@ -896,7 +1262,16 @@
         "line_end": 20
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年销售收入同比增长",
+          "value": "27%",
+          "unit": "%"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2024-03",
@@ -937,7 +1312,16 @@
         "line_start": 1,
         "line_end": 5
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年毛利率",
+          "value": "18%",
+          "unit": "%"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2024-04",
@@ -958,7 +1342,16 @@
     ],
     "split": "holdout",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年产能利用率",
+          "value": "85.6%",
+          "unit": "%"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2024-05",
@@ -979,7 +1372,16 @@
     ],
     "split": "holdout",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年末总资产",
+          "value": "492",
+          "unit": "亿美元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2025-01",
@@ -1019,7 +1421,16 @@
         "line_end": 20
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年销售收入",
+          "value": "673.23",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2025-02",
@@ -1040,7 +1451,16 @@
     ],
     "split": "dev",
     "acceptable_evidence": [],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年销售收入同比增长",
+          "value": "16.5%",
+          "unit": "%"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2025-03",
@@ -1066,6 +1486,12 @@
         "page": 26,
         "line_start": 9,
         "line_end": 20
+      },
+      {
+        "document_id": "smic-2025",
+        "page": 9,
+        "line_start": 10,
+        "line_end": 11
       }
     ],
     "hard_negatives": [
@@ -1075,7 +1501,16 @@
         "line_start": 9,
         "line_end": 9
       }
-    ]
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年毛利率",
+          "value": "22%",
+          "unit": "%"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2025-04",
@@ -1103,7 +1538,16 @@
         "line_end": 59
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年研发投入",
+          "value": "55.19",
+          "unit": "亿元"
+        }
+      ]
+    }
   },
   {
     "case_id": "smic-2025-05",
@@ -1131,6 +1575,2162 @@
         "line_end": 59
       }
     ],
-    "hard_negatives": []
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年研发投入占比",
+          "value": "8.2%",
+          "unit": "%"
+        }
+      ]
+    }
+  },
+  {
+    "case_id": "xiaomi-2025-01",
+    "question": "小米集团2025年互联网服务业务收入和毛利率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 16,
+        "line_start": 4,
+        "line_end": 5
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年互联网服务收入",
+          "value": "374",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025年互联网服务毛利率",
+          "value": "76.5%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025-02",
+    "question": "小米集团2025年境外互联网服务收入是多少亿元？占整体互联网收入比例是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 16,
+        "line_start": 10,
+        "line_end": 11
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年境外互联网收入",
+          "value": "126",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025年境外互联网占比",
+          "value": "33.8%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025-03",
+    "question": "小米集团2025年智能电动汽车及AI等创新业务分部毛利率和经营收益分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 16,
+        "line_start": 14,
+        "line_end": 16
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 24,
+        "line_start": 9,
+        "line_end": 11
+      }
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "EV及AI分部毛利率",
+          "value": "24.3%",
+          "unit": "%"
+        },
+        {
+          "name": "EV及AI分部经营收益",
+          "value": "9",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025-04",
+    "question": "小米集团2025年智能电动汽车交付量及同比增长率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 22,
+        "line_start": 7,
+        "line_end": 8
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 11,
+        "line_start": 6,
+        "line_end": 6
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年汽车交付量",
+          "value": "411082",
+          "unit": "辆"
+        },
+        {
+          "name": "2025年交付量同比增长",
+          "value": "200.4%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025-05",
+    "question": "小米集团2025年和2024年的整体毛利率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 24,
+        "line_start": 9,
+        "line_end": 11
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年整体毛利率",
+          "period": "2025",
+          "value": "22.3%",
+          "unit": "%"
+        },
+        {
+          "name": "2024年整体毛利率",
+          "period": "2024",
+          "value": "20.9%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025-06",
+    "question": "小米集团2025年研发开支及同比增长率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 26,
+        "line_start": 7,
+        "line_end": 10
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 11,
+        "line_start": 7,
+        "line_end": 8
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年研发开支",
+          "value": "331",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025年研发开支同比增长",
+          "value": "37.8%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025-07",
+    "question": "小米集团2025年年度利润和经调整净利润分别是多少亿元？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 27,
+        "line_start": 17,
+        "line_end": 22
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年年度利润",
+          "subject": "年度利润",
+          "value": "416",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025年经调整净利润",
+          "subject": "经调整净利润",
+          "value": "392",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2025-08",
+    "question": "小米集团2025年经营活动所得现金净额是多少百万元？",
+    "type": "table",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 28,
+        "line_start": 7,
+        "line_end": 9
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年经营活动现金净额",
+          "value": "34142.4",
+          "unit": "百万元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2025-09",
+    "question": "截至2025年末，小米集团的资本负债比率以及现金及现金等价物分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 32,
+        "line_start": 13,
+        "line_end": 16
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年末资本负债比率",
+          "value": "-21.3%",
+          "unit": "%"
+        },
+        {
+          "name": "2025年末现金及现金等价物",
+          "value": "269",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2025-10",
+    "question": "截至2025年末，小米集团的研发人员共有多少人？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 34,
+        "line_start": 4,
+        "line_end": 5
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 11,
+        "line_start": 8,
+        "line_end": 9
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年末研发人员人数",
+          "value": "25457",
+          "unit": "人"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2025h1-01",
+    "question": "小米集团2025年上半年智能手机业务收入和毛利率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 13,
+        "line_start": 6,
+        "line_end": 8
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 14,
+        "line_start": 5,
+        "line_end": 6
+      }
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025H1智能手机收入",
+          "value": "961",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025H1智能手机毛利率",
+          "value": "12.0%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025h1-02",
+    "question": "小米集团2025年上半年IoT与生活消费产品业务收入和毛利率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 14,
+        "line_start": 5,
+        "line_end": 6
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 13,
+        "line_start": 6,
+        "line_end": 8
+      }
+    ],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025H1 IoT与生活消费产品收入",
+          "value": "711",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025H1 IoT与生活消费产品毛利率",
+          "value": "23.8%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025h1-03",
+    "question": "小米集团2025年上半年智能电动汽车及AI等创新业务分部收入和毛利率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 15,
+        "line_start": 18,
+        "line_end": 20
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 21,
+        "line_start": 4,
+        "line_end": 5
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025H1 EV及AI分部收入",
+          "value": "398",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025H1 EV及AI分部毛利率",
+          "value": "24.9%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2025h1-04",
+    "question": "小米集团2025年上半年研发开支及同比增长率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 25,
+        "line_start": 9,
+        "line_end": 11
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025H1研发开支",
+          "value": "145",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025H1研发开支同比增长",
+          "value": "35.8%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2025h1-05",
+    "question": "小米集团2025年上半年经调整净利润及同比增长率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 26,
+        "line_start": 20,
+        "line_end": 21
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025H1经调整净利润",
+          "value": "215",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025H1经调整净利润同比增长",
+          "value": "69.8%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2026h1-01",
+    "question": "小米集团2026年上半年智能手机业务收入和毛利率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 13,
+        "line_start": 8,
+        "line_end": 9
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026H1智能手机收入",
+          "value": "864",
+          "unit": "亿元"
+        },
+        {
+          "name": "2026H1智能手机毛利率",
+          "value": "9.3%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2026h1-02",
+    "question": "小米集团2026年上半年智能电动汽车及AI等创新业务分部收入及同比增长率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 21,
+        "line_start": 3,
+        "line_end": 5
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026H1 EV及AI分部收入",
+          "value": "448",
+          "unit": "亿元"
+        },
+        {
+          "name": "2026H1 EV及AI分部收入增长",
+          "value": "12.3%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2026h1-03",
+    "question": "小米集团2026年上半年智能电动汽车及AI等创新业务毛利率降至多少？主要原因是什么？",
+    "type": "explain",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 25,
+        "line_start": 3,
+        "line_end": 5
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026H1 EV及AI毛利率",
+          "value": "19.6%",
+          "unit": "%"
+        },
+        {
+          "name": "核心零部件价格影响",
+          "value": "零部件",
+          "unit": ""
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "xiaomi-2026h1-04",
+    "question": "小米集团2026年上半年研发开支及同比增长率分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 25,
+        "line_start": 9,
+        "line_end": 11
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026H1研发开支",
+          "value": "182",
+          "unit": "亿元"
+        },
+        {
+          "name": "2026H1研发开支同比增长",
+          "value": "25.6%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "xiaomi-2026h1-05",
+    "question": "小米集团2026年上半年期间利润和经调整净利润分别是多少亿元？",
+    "type": "lookup",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 26,
+        "line_start": 17,
+        "line_end": 20
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026H1期间利润",
+          "subject": "期间利润",
+          "value": "142",
+          "unit": "亿元"
+        },
+        {
+          "name": "2026H1经调整净利润",
+          "subject": "经调整净利润",
+          "value": "123",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "midea-q11",
+    "question": "美的集团2024年研发投入金额及占营业收入比例分别是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 54,
+        "line_start": 7,
+        "line_end": 10
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年研发投入金额",
+          "value": "16232771",
+          "unit": "千元"
+        },
+        {
+          "name": "2024年研发投入占比",
+          "value": "3.99%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "midea-q12",
+    "question": "2024年美的集团家用电器行业营业成本中原材料金额及占营业成本比重是多少？",
+    "type": "table",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 52,
+        "line_start": 4,
+        "line_end": 11
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年原材料成本",
+          "value": "186393419",
+          "unit": "千元"
+        },
+        {
+          "name": "2024年原材料成本占比",
+          "value": "82.01%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "midea-q13",
+    "question": "美的集团2024年前五名客户合计销售金额及占年度销售总额比例是多少？",
+    "type": "lookup",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 52,
+        "line_start": 22,
+        "line_end": 24
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 52,
+        "line_start": 33,
+        "line_end": 33
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "前五名客户销售金额",
+          "value": "55535262",
+          "unit": "千元"
+        },
+        {
+          "name": "前五名客户销售占比",
+          "value": "13.64%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "midea-q14",
+    "question": "自2013年上市以来，美的集团累计派现金额和累计实施的股份回购金额分别超过多少亿元？",
+    "type": "lookup",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 49,
+        "line_start": 29,
+        "line_end": 30
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "累计派现金额",
+          "subject": "派现",
+          "value": "1340",
+          "unit": "亿元"
+        },
+        {
+          "name": "累计股份回购金额",
+          "subject": "回购",
+          "value": "271",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "midea-q15",
+    "question": "2024年度美的集团聘任的境内和境外会计师事务所报酬分别是多少万元？",
+    "type": "lookup",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 127,
+        "line_start": 5,
+        "line_end": 15
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "境内事务所报酬",
+          "subject": "境内",
+          "value": "937",
+          "unit": "万元"
+        },
+        {
+          "name": "境外事务所报酬",
+          "subject": "境外",
+          "value": "430",
+          "unit": "万元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "midea-q16",
+    "question": "2024年末美的集团的流动比率和速动比率分别是多少？",
+    "type": "table",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "midea-2024",
+        "page": 149,
+        "line_start": 5,
+        "line_end": 7
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年末流动比率",
+          "subject": "流动比率",
+          "value": "110.59%",
+          "unit": "%"
+        },
+        {
+          "name": "2024年末速动比率",
+          "subject": "速动比率",
+          "value": "85.94%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "tencent-2025-10",
+    "question": "截至2025年末，微信及WeChat合并月活跃账户数和QQ移动终端月活跃账户数分别是多少百万？",
+    "type": "table",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 5,
+        "line_start": 21,
+        "line_end": 29
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年末微信MAU",
+          "subject": "微信",
+          "value": "1418",
+          "unit": "百万"
+        },
+        {
+          "name": "2025年末QQ移动终端MAU",
+          "subject": "qq",
+          "value": "508",
+          "unit": "百万"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "tencent-2025-11",
+    "question": "腾讯控股2025年第四季度自由现金流及资本开支付款分别是多少亿元？",
+    "type": "lookup",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 25,
+        "line_start": 31,
+        "line_end": 33
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q4自由现金流",
+          "subject": "自由现金流",
+          "value": "340",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025年Q4资本开支付款",
+          "subject": "资本开支",
+          "value": "224",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "tencent-2025h1-05",
+    "question": "腾讯控股2025年第二季度自由现金流及资本开支付款分别是多少亿元？",
+    "type": "lookup",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025h1",
+        "page": 22,
+        "line_start": 30,
+        "line_end": 32
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年Q2自由现金流",
+          "subject": "自由现金流",
+          "value": "430",
+          "unit": "亿元"
+        },
+        {
+          "name": "2025年Q2资本开支付款",
+          "subject": "资本开支",
+          "value": "229",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "tencent-2025h1-06",
+    "question": "截至2025年上半年末，腾讯视频和腾讯音乐的付费会员数分别是多少亿？",
+    "type": "lookup",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2025",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025h1",
+        "page": 7,
+        "line_start": 20,
+        "line_end": 21
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "腾讯视频付费会员数",
+          "subject": "腾讯视频",
+          "value": "1.14",
+          "unit": "亿"
+        },
+        {
+          "name": "腾讯音乐付费会员数",
+          "subject": "腾讯音乐",
+          "value": "1.24",
+          "unit": "亿"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "tencent-2026h1-03",
+    "question": "腾讯控股2026年上半年收入及其同比增长率分别是多少？",
+    "type": "table",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 5,
+        "line_start": 12,
+        "line_end": 16
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026年上半年收入",
+          "value": "401243",
+          "unit": "百万元"
+        },
+        {
+          "name": "2026年上半年收入同比增速",
+          "value": "10%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "tencent-2026h1-04",
+    "question": "腾讯控股2026年第二季度负自由现金流是多少亿元？主要受什么预付款项影响？剔除算力采购预付款项后自由现金流是多少亿元？",
+    "type": "explain",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2026",
+      "doc_type": "interim_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 22,
+        "line_start": 30,
+        "line_end": 34
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2026Q2负自由现金流",
+          "value": "138",
+          "unit": "亿元"
+        },
+        {
+          "name": "AI预付款项原因",
+          "value": "预付款项",
+          "unit": ""
+        },
+        {
+          "name": "剔除算力预付款后自由现金流",
+          "value": "376",
+          "unit": "亿元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "smic-2023-06",
+    "question": "中芯国际2023年EBITDA（息税折旧及摊销前利润）和本年净利润分别是多少千美元？",
+    "type": "table",
+    "filters": {
+      "company": "00981.HK",
+      "year": "2023",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2023",
+        "page": 18,
+        "line_start": 4,
+        "line_end": 26
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2023年EBITDA",
+          "subject": "ebitda",
+          "value": "4064164",
+          "unit": "千美元"
+        },
+        {
+          "name": "2023年净利润",
+          "subject": "净利润",
+          "value": "1124935",
+          "unit": "千美元"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "smic-2024-06",
+    "question": "中芯国际2024年归属于本公司拥有人的年内利润和扣除非经常性损益的年内利润分别是多少千美元？",
+    "type": "table",
+    "filters": {
+      "company": "00981.HK",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2024",
+        "page": 15,
+        "line_start": 36,
+        "line_end": 55
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年归属于本公司拥有人的年内利润",
+          "subject": "归属于",
+          "value": "492748",
+          "unit": "千美元"
+        },
+        {
+          "name": "2024年扣非年内利润",
+          "subject": "扣除",
+          "value": "368930",
+          "unit": "千美元"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "smic-2024-07",
+    "question": "2024年中芯国际研发人员数量及其中博士研究生人数分别是多少人？",
+    "type": "table",
+    "filters": {
+      "company": "00981.HK",
+      "year": "2024",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2024",
+        "page": 23,
+        "line_start": 5,
+        "line_end": 25
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2024年研发人员总数",
+          "subject": "研发人员",
+          "value": "2330",
+          "unit": "人"
+        },
+        {
+          "name": "2024年博士研发人员数",
+          "subject": "博士",
+          "value": "498",
+          "unit": "人"
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "smic-2025-06",
+    "question": "中芯国际2025年归属于上市公司股东的净利润和经营活动产生的现金流量净额分别是多少千元？",
+    "type": "table",
+    "filters": {
+      "company": "688981.SH",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2025",
+        "page": 8,
+        "line_start": 45,
+        "line_end": 77
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年归母净利润",
+          "subject": "净利润",
+          "value": "5040734",
+          "unit": "千元"
+        },
+        {
+          "name": "2025年经营现金流净额",
+          "subject": "现金",
+          "value": "20080979",
+          "unit": "千元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "smic-2025-07",
+    "question": "2025年末中芯国际有息债务总额和净债务分别是多少千元？",
+    "type": "table",
+    "filters": {
+      "company": "688981.SH",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2025",
+        "page": 28,
+        "line_start": 15,
+        "line_end": 50
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年末有息债务总额",
+          "subject": "有息债务",
+          "value": "88611611",
+          "unit": "千元"
+        },
+        {
+          "name": "2025年末净债务",
+          "subject": "净债务",
+          "value": "4642668",
+          "unit": "千元"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "smic-2025-08",
+    "question": "2025年末中芯国际的净债务权益比是多少？",
+    "type": "table",
+    "filters": {
+      "company": "688981.SH",
+      "year": "2025",
+      "doc_type": "annual_report"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2025",
+        "page": 30,
+        "line_start": 22,
+        "line_end": 34
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025年末净债务权益比",
+          "value": "1.9%",
+          "unit": "%"
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "crossdoc-01",
+    "question": "腾讯控股2026年第二季度收入比2025年第二季度多多少亿元？",
+    "type": "compare",
+    "filters": {
+      "company": "00700.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 10,
+        "line_start": 4,
+        "line_end": 4
+      },
+      {
+        "document_id": "tencent-2025h1",
+        "page": 10,
+        "line_start": 4,
+        "line_end": 4
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 9,
+        "line_start": 12,
+        "line_end": 15
+      },
+      {
+        "document_id": "tencent-2025h1",
+        "page": 9,
+        "line_start": 12,
+        "line_end": 15
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "腾讯Q2收入差额",
+          "value": "203",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "2048",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "1845",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "crossdoc-02",
+    "question": "腾讯控股2026年第二季度毛利比2025年第二季度增加了多少亿元？",
+    "type": "compare",
+    "filters": {
+      "company": "00700.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 11,
+        "line_start": 4,
+        "line_end": 4
+      },
+      {
+        "document_id": "tencent-2025h1",
+        "page": 11,
+        "line_start": 6,
+        "line_end": 6
+      }
+    ],
+    "acceptable_evidence": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 9,
+        "line_start": 12,
+        "line_end": 21
+      },
+      {
+        "document_id": "tencent-2025h1",
+        "page": 9,
+        "line_start": 12,
+        "line_end": 21
+      }
+    ],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "腾讯Q2毛利差额",
+          "value": "134",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "1184",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "1050",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "crossdoc-03",
+    "question": "腾讯控股2025年末的现金净额比2026年6月末高出多少亿元？",
+    "type": "compare",
+    "filters": {
+      "company": "00700.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 25,
+        "line_start": 28,
+        "line_end": 28
+      },
+      {
+        "document_id": "tencent-2026h1",
+        "page": 22,
+        "line_start": 28,
+        "line_end": 28
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "腾讯现金净额差额",
+          "value": "489",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "1071",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "582",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "crossdoc-04",
+    "question": "中芯国际2024年销售收入比2023年多多少亿美元？",
+    "type": "compare",
+    "filters": {
+      "company": "00981.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2024",
+        "page": 11,
+        "line_start": 8,
+        "line_end": 8
+      },
+      {
+        "document_id": "smic-2023",
+        "page": 11,
+        "line_start": 11,
+        "line_end": 11
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "中芯国际美元收入差额",
+          "value": "17.1",
+          "unit": "亿美元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "80.3",
+                "unit": "亿美元",
+                "evidence_index": 0
+              },
+              {
+                "value": "63.2",
+                "unit": "亿美元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "crossdoc-05",
+    "question": "中芯国际2024年末折合8吋月产能比2023年末增加了多少万片？",
+    "type": "compare",
+    "filters": {
+      "company": "00981.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2024",
+        "page": 11,
+        "line_start": 9,
+        "line_end": 10
+      },
+      {
+        "document_id": "smic-2023",
+        "page": 11,
+        "line_start": 13,
+        "line_end": 13
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "折合8吋月产能差额",
+          "value": "14.2",
+          "unit": "万片",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "94.8",
+                "unit": "万片",
+                "evidence_index": 0
+              },
+              {
+                "value": "80.6",
+                "unit": "万片",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "crossdoc-06",
+    "question": "中芯国际2024年末总资产约比2023年末增加多少亿美元？",
+    "type": "compare",
+    "filters": {
+      "company": "00981.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "smic-2024",
+        "page": 11,
+        "line_start": 9,
+        "line_end": 9
+      },
+      {
+        "document_id": "smic-2023",
+        "page": 11,
+        "line_start": 12,
+        "line_end": 12
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "中芯国际总资产差额",
+          "value": "14",
+          "unit": "亿美元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "492",
+                "unit": "亿美元",
+                "evidence_index": 0
+              },
+              {
+                "value": "478",
+                "unit": "亿美元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "crossdoc-07",
+    "question": "小米集团2026年上半年研发开支比2025年上半年多多少亿元？",
+    "type": "compare",
+    "filters": {
+      "company": "01810.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 25,
+        "line_start": 10,
+        "line_end": 10
+      },
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 25,
+        "line_start": 10,
+        "line_end": 10
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "小米H1研发开支差额",
+          "value": "37",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "182",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "145",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "crossdoc-08",
+    "question": "小米集团2026年上半年智能电动汽车及AI等创新业务分部收入比2025年上半年高出多少亿元？",
+    "type": "compare",
+    "filters": {
+      "company": "01810.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 21,
+        "line_start": 4,
+        "line_end": 5
+      },
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 21,
+        "line_start": 4,
+        "line_end": 4
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "小米H1 EV及AI分部收入差额",
+          "value": "50",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "448",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "398",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "crossdoc-09",
+    "question": "对比小米集团2025年全年与2025年上半年经调整净利润，2025年下半年对应的经调整净利润是多少亿元？",
+    "type": "multihop",
+    "filters": {
+      "company": "01810.HK"
+    },
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 27,
+        "line_start": 21,
+        "line_end": 22
+      },
+      {
+        "document_id": "xiaomi-2025h1",
+        "page": 26,
+        "line_start": 20,
+        "line_end": 21
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "2025H2经调整净利润推算值",
+          "value": "177",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "392",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "215",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "crossdoc-10",
+    "question": "小米集团2025年末的研发人员人数比美的集团2024年末多出多少人？",
+    "type": "multihop",
+    "filters": {},
+    "gold_evidence": [
+      {
+        "document_id": "xiaomi-2025",
+        "page": 34,
+        "line_start": 5,
+        "line_end": 5
+      },
+      {
+        "document_id": "midea-2024",
+        "page": 53,
+        "line_start": 29,
+        "line_end": 29
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "小米2025与美的2024研发人员差额",
+          "value": "1764",
+          "unit": "人",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "25457",
+                "unit": "人",
+                "evidence_index": 0
+              },
+              {
+                "value": "23693",
+                "unit": "人",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "dev"
+  },
+  {
+    "case_id": "crossdoc-11",
+    "question": "腾讯控股2025年年度收入比中芯国际2025年销售收入（人民币）高出多少亿元？",
+    "type": "multihop",
+    "filters": {},
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 9,
+        "line_start": 4,
+        "line_end": 4
+      },
+      {
+        "document_id": "smic-2025",
+        "page": 6,
+        "line_start": 9,
+        "line_end": 9
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "腾讯与中芯2025收入差额",
+          "value": "6844.77",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "7518",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "673.23",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "crossdoc-12",
+    "question": "腾讯控股2025年销售及市场推广开支比小米集团2025年销售及推广开支高出多少亿元？",
+    "type": "multihop",
+    "filters": {},
+    "gold_evidence": [
+      {
+        "document_id": "tencent-2025",
+        "page": 11,
+        "line_start": 4,
+        "line_end": 5
+      },
+      {
+        "document_id": "xiaomi-2025",
+        "page": 26,
+        "line_start": 12,
+        "line_end": 13
+      }
+    ],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "expected": {
+      "facts": [
+        {
+          "name": "腾讯与小米2025销售推广开支差额",
+          "value": "85",
+          "unit": "亿元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "417",
+                "unit": "亿元",
+                "evidence_index": 0
+              },
+              {
+                "value": "332",
+                "unit": "亿元",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "split": "holdout"
+  },
+  {
+    "case_id": "neg-01",
+    "question": "美的集团2025年营业收入是多少亿元？",
+    "type": "negative",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2025"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "neg-02",
+    "question": "腾讯控股2026年末期股息每股多少港元？",
+    "type": "negative",
+    "filters": {
+      "company": "00700.HK",
+      "year": "2026"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [
+      {
+        "document_id": "tencent-2026h1",
+        "page": 57,
+        "line_start": 5,
+        "line_end": 8
+      }
+    ],
+    "split": "holdout"
+  },
+  {
+    "case_id": "neg-03",
+    "question": "小米集团2026年全年智能电动汽车交付量是多少辆？",
+    "type": "negative",
+    "filters": {
+      "company": "01810.HK",
+      "year": "2026"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [
+      {
+        "document_id": "xiaomi-2026h1",
+        "page": 21,
+        "line_start": 7,
+        "line_end": 8
+      }
+    ],
+    "split": "holdout"
+  },
+  {
+    "case_id": "neg-04",
+    "question": "中芯国际2026年第一季度销售收入是多少亿元？",
+    "type": "negative",
+    "filters": {
+      "company": "688981.SH",
+      "year": "2026"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "neg-05",
+    "question": "比亚迪2025年新能源汽车销量是多少万辆？",
+    "type": "negative",
+    "filters": {},
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "neg-06",
+    "question": "宁德时代2024年动力电池业务毛利率是多少？",
+    "type": "negative",
+    "filters": {},
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "neg-07",
+    "question": "美的集团2024年氢能源电解槽业务营业收入是多少万元？",
+    "type": "negative",
+    "filters": {
+      "company": "000333.SZ",
+      "year": "2024"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "neg-08",
+    "question": "腾讯控股在2025至2026年财报中披露的可控核聚变发电业务收入是多少亿元？",
+    "type": "negative",
+    "filters": {
+      "company": "00700.HK"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "holdout"
+  },
+  {
+    "case_id": "neg-09",
+    "question": "小米集团财报中披露的量子计算芯片研发投入是多少亿元？",
+    "type": "negative",
+    "filters": {
+      "company": "01810.HK"
+    },
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "dev"
+  },
+  {
+    "case_id": "neg-10",
+    "question": "中芯国际财报中披露的现任首席人工智能官的姓名及年薪是多少？",
+    "type": "negative",
+    "filters": {},
+    "gold_evidence": [],
+    "acceptable_evidence": [],
+    "hard_negatives": [],
+    "split": "holdout"
   }
 ]

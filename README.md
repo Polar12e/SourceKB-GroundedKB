@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8080/ask \
 
 ### 按功能找代码
 
-- **上传到证据入库**从上传接口入队，由后台 worker 调用 Python Parser，保存页和分块并触发检索刷新。 [上传入口](internal/ingest/handler.go) · [后台处理](internal/ingest/worker.go) · [原文预览](internal/ingest/source.go)
+- **上传到证据入库**从上传接口入队，由后台 worker 调用 Python Parser，保存页和分块。Retrieval 自动发布新快照，文档返回 `ready` 且 `index_status=visible` 后即可检索。 [上传入口](internal/ingest/handler.go) · [后台处理](internal/ingest/worker.go) · [原文预览](internal/ingest/source.go)
 - **召回与排序**从 [retrieval HTTP 入口](workers/retrieval/app.py) 进入。在线语义模式在 [pgvector 通路](workers/retrieval/pg_vector.py) 里回填向量、查询 HNSW 并融合词法候选。
 - **作答、拒答和引用**从 [Go Agent](internal/agent/answer.go) 进入，调用 [工具循环](internal/agent/llm.go)，再执行 [数值和证据规则](internal/agent/grounding.go)。
 
@@ -57,6 +57,7 @@ curl -fsS http://127.0.0.1:8080/ask \
 ```bash
 make test-all        # Go、Python 和契约校验
 make test-system     # 独立进程栈，使用合成 fixture 验证接口
+make test-ingest     # 临时 PostgreSQL 容器，实测崩溃恢复、索引刷新与重试
 make compose-config  # 校验基础及语义编排
 make eval-ask-v2     # 合成政策和财报样例的 /ask 质量评测
 ```

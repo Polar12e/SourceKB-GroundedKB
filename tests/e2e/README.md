@@ -1,5 +1,7 @@
 # 系统测试
 
+`make test-ingest` 使用 Docker 启动独立的 `pgvector/pgvector:pg16` 容器，在临时目录构建实际 Ingest，搭配本地 Parser 和 Retrieval 验证旧任务迁移、租约、进程中断、重启接管、旧版本确认、失败重试以及最终检索。测试主动模拟一次加载故障，日志中会出现 `test outage`。脚本自动停止测试进程并移除临时容器，不读取项目数据库配置。
+
 `make test-system` 在独立端口启动 gateway、retrieval、agent 和 model-gateway。测试使用合成语料与抽取式模式，覆盖健康检查、检索、过滤、读页、引用、拒答和 HTTP 错误契约。
 
 ```bash

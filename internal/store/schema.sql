@@ -87,3 +87,28 @@ CREATE TABLE IF NOT EXISTS agent_traces (
     citations_count   INTEGER NOT NULL DEFAULT 0,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- A document points at one upload generation. A previous attempt may finish
+-- after a replacement, but must never publish over the newer generation.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS current_job_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS index_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS index_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS index_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS indexed_at TIMESTAMPTZ;
+ALTER TABLE ingest_jobs ADD COLUMN IF NOT EXISTS attempt INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ingest_jobs ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+ALTER TABLE ingest_jobs ADD COLUMN IF NOT EXISTS request_id TEXT NOT NULL DEFAULT '';
+
+-- Adopt unfinished jobs from installations predating the durable worker.
+UPDATE documents d SET current_job_id = COALESCE((
+    SELECT j.job_id FROM ingest_jobs j
+    WHERE j.document_id = d.document_id AND j.sha256 = d.sha256
+      AND j.status IN ('queued', 'parsing', 'indexing')
+    ORDER BY j.created_at DESC, j.job_id DESC LIMIT 1
+), '')
+WHERE d.current_job_id = '' AND d.status IN ('queued', 'parsing', 'indexing');
+
+CREATE INDEX IF NOT EXISTS idx_ingest_work ON ingest_jobs (created_at, job_id)
+    WHERE status IN ('queued', 'parsing', 'indexing');
+CREATE INDEX IF NOT EXISTS idx_index_pending ON documents (document_id)
+    WHERE status = 'ready' AND index_status IN ('pending', 'retrying');

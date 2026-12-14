@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
 import urllib.request
@@ -21,6 +20,8 @@ if str(ROOT) not in sys.path:
 
 from core.retrieval.config import PGVECTOR_CHANNELS  # noqa: E402
 from core.retrieval.corpus import load_pages_jsonl  # noqa: E402
+from core.text import page_lines  # noqa: E402
+from eval.facts import check_facts  # noqa: E402
 from eval.fingerprint import fingerprint  # noqa: E402
 from eval.run_retrieval import _overlaps, load_cases  # noqa: E402
 from scripts.local_stack import EVAL_PORT_OFFSET, local_ports, local_url, running_stack  # noqa: E402
@@ -45,10 +46,6 @@ def _schema_registry() -> tuple[Registry, dict[str, dict]]:
     return registry, schemas
 
 
-def _normalize_text(value: str) -> str:
-    return re.sub(r"[\s,，]+", "", value).lower()
-
-
 def _citation_matches_evidence(citation: dict, evidence: dict) -> bool:
     return (
         citation.get("document_id") == evidence["document_id"]
@@ -62,7 +59,7 @@ def _citation_matches_evidence(citation: dict, evidence: dict) -> bool:
     )
 
 
-def score_answer(case: dict, payload: dict, latency_ms: float) -> dict:
+def score_answer(case: dict, payload: dict, latency_ms: float, *, pages: dict | None = None) -> dict:
     """Compute EvalResult payload and auxiliary classification flags for one case."""
 
     is_negative = case["type"] == "negative"
@@ -72,6 +69,7 @@ def score_answer(case: dict, payload: dict, latency_ms: float) -> dict:
     abstained = status in ABSTAIN_STATUSES and len(citations) == 0
     answered = status in ANSWER_STATUSES and len(citations) > 0
 
+    checks = []
     if is_negative:
         citation_precision = 1.0 if len(citations) == 0 else 0.0
         citation_recall = 1.0 if len(citations) == 0 else 0.0
@@ -83,35 +81,31 @@ def score_answer(case: dict, payload: dict, latency_ms: float) -> dict:
         acceptable = gold + list(case.get("acceptable_evidence") or [])
         hard_negatives = list(case.get("hard_negatives") or [])
 
-        if citations:
-            good = sum(
-                1
-                for item in citations
-                if any(_citation_matches_evidence(item, ev) for ev in acceptable)
-                and not any(_citation_matches_evidence(item, hn) for hn in hard_negatives)
-            )
-            citation_precision = good / len(citations)
-        else:
-            citation_precision = 0.0
+        def valid(item: dict) -> bool:
+            if any(_citation_matches_evidence(item, hn) for hn in hard_negatives):
+                return False
+            if not item.get("quote", "").strip():
+                return False
+            if pages is None:
+                return True
+            source = pages.get((item["document_id"], item["page"]), [])
+            start, end = item["line_start"], item["line_end"]
+            return 1 <= start <= end <= len(source) and page_lines(item["quote"]) == source[start - 1:end]
 
-        if gold:
-            covered = sum(
-                1
-                for ev in gold
-                if any(_citation_matches_evidence(item, ev) for item in citations)
-            )
-            citation_recall = covered / len(gold)
-        else:
-            citation_recall = 1.0
-
-        expected = (case.get("expected") or {}).get("value")
-        value_ok = True
-        if expected:
-            value_ok = _normalize_text(str(expected)) in _normalize_text(answer_text)
-
-        faithfulness = 1.0 if (answered and citation_precision > 0 and value_ok) else 0.0
-        abstention = 1.0 if answered else 0.0
-        passed = answered and citation_recall > 0 and faithfulness == 1.0
+        verified = [c for c in citations if valid(c)]
+        good = sum(any(_citation_matches_evidence(c, ev) for ev in acceptable) for c in verified)
+        citation_precision = good / len(citations) if citations else 0.0
+        covered = sum(any(_citation_matches_evidence(c, ev) for c in verified) for ev in gold)
+        citation_recall = covered / len(gold) if gold else 0.0
+        checks = check_facts(case, answer_text, verified, pages)
+        correct = sum(f["answer_match"] and f["evidence_match"] for f in checks)
+        faithful = (
+            answered and status == "ok" and bool(checks) and correct == len(checks)
+            and len(verified) == len(citations) and citation_recall == 1
+        )
+        faithfulness = float(faithful)
+        abstention = float(answered)
+        passed = faithful
 
     result = {
         "case_id": case["case_id"],
@@ -125,6 +119,11 @@ def score_answer(case: dict, payload: dict, latency_ms: float) -> dict:
         "latency_ms": round(latency_ms, 2),
         "answer": payload,
     }
+    if not is_negative:
+        result["facts"] = checks
+        result["metrics"]["fact_accuracy"] = correct / len(checks) if checks else 0.0
+        if not checks:
+            result["error"] = "no expected facts annotated"
     return result
 
 
@@ -156,7 +155,20 @@ def summarize_results(cases: list[dict], results: list[dict]) -> dict[str, objec
         groups[f"type:{case['type']}"].append(res)
         groups[f"split:{case['split']}"].append(res)
 
+    # Count expected facts even when the service or validator failed entirely.
+    facts_total = 0
+    for case in cases:
+        if case["type"] != "negative":
+            expected = case.get("expected") or {}
+            facts_total += len(expected.get("facts", [])) or int("value" in expected)
+    supported = sum(
+        f["answer_match"] and f["evidence_match"]
+        for item in results for f in item.get("facts", [])
+    )
     return {
+        "facts_total": facts_total,
+        "facts_correct": supported,
+        "fact_accuracy": supported / facts_total if facts_total else 0.0,
         "total": total,
         "passed": sum(1 for r in results if r["status"] == "pass"),
         "pass_rate": sum(1 for r in results if r["status"] == "pass") / total,
@@ -219,6 +231,9 @@ def _run_with_spawned_stack(
     if retrieval_channel:
         env["RETRIEVAL_CHANNEL"] = retrieval_channel
     expected_channel = env.get("RETRIEVAL_CHANNEL")
+    # Offline evaluations must not publish to an unrelated live database.
+    if expected_channel not in PGVECTOR_CHANNELS:
+        env.pop("DATABASE_URL", None)
     if expected_channel in PGVECTOR_CHANNELS:
         from workers.retrieval.pg_store import load_from_postgres
 
@@ -236,6 +251,7 @@ def _run_with_spawned_stack(
         return _evaluate_cases(
             local_url(ports["gateway"]) + "/ask",
             cases,
+            corpus=corpus,
             answer_validator=answer_validator,
             result_validator=result_validator,
         ), retrieval
@@ -245,15 +261,17 @@ def _evaluate_cases(
     ask_url: str,
     cases: list[dict],
     *,
+    corpus: Path,
     answer_validator: Draft202012Validator,
     result_validator: Draft202012Validator,
 ) -> list[dict]:
+    pages = {(p.document_id, p.page): page_lines(p.text) for p in load_pages_jsonl(corpus)}
     results: list[dict] = []
     for case in cases:
         try:
             payload, latency_ms = _call_ask(ask_url, case)
             answer_validator.validate(payload)
-            result = score_answer(case, payload, latency_ms)
+            result = score_answer(case, payload, latency_ms, pages=pages)
         except Exception as exc:
             result = {
                 "case_id": case["case_id"],
@@ -299,6 +317,7 @@ def build_markdown(
         f"- cases_sha256: `{fp['cases_sha256']}`",
         f"- git_rev: `{fp['git_rev']}`",
         f"- **pass rate: {summary['passed']}/{summary['total']} ({summary['pass_rate']:.3f})**",
+        f"- verified facts: {summary['facts_correct']}/{summary['facts_total']} ({summary['fact_accuracy']:.3f})",
         f"- citation_precision: {summary['citation_precision']:.3f}",
         f"- citation_recall: {summary['citation_recall']:.3f}",
         f"- faithfulness: {summary['faithfulness']:.3f}",
@@ -318,7 +337,16 @@ def build_markdown(
             f"{m['citation_precision']:.2f} | {m['citation_recall']:.2f} | "
             f"{m['faithfulness']:.2f} | {m['abstention']:.2f} | {res['latency_ms']:.1f} |"
         )
-    lines.append("")
+    if summary["passed"] != summary["total"]:
+        lines.extend(["", "## Failed checks", ""])
+    for res in results:
+        if res["status"] == "pass":
+            continue
+        failures = [
+            f"{fact['name']} ({field})" for fact in res.get("facts", [])
+            for field in ("answer_match", "evidence_match") if not fact[field]
+        ]
+        lines.append(f"- {res['case_id']} — " + (", ".join(failures) or res.get("error") or "status or citations"))
     return "\n".join(lines)
 
 
@@ -346,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         results = _evaluate_cases(
             args.ask_url,
             cases,
+            corpus=args.corpus,
             answer_validator=answer_validator,
             result_validator=result_validator,
         )

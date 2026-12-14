@@ -93,7 +93,8 @@ def seed(
                         source_url = EXCLUDED.source_url,
                         sha256 = EXCLUDED.sha256,
                         page_count = EXCLUDED.page_count,
-                        status = 'ready',
+                        status = 'ready', current_job_id = '', index_status = 'pending',
+                        index_attempts = 0, index_error = '', indexed_at = NULL,
                         updated_at = now()
                     WHERE documents.knowledge_base_id = EXCLUDED.knowledge_base_id
                     """,

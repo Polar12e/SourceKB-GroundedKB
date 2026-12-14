@@ -29,6 +29,7 @@ type memoryDocStore struct {
 	chunks      map[string][]store.ChunkRecord
 	jobs        map[string][]string // job_id -> status history
 	errMsgs     map[string]string
+	pending     []store.IngestJob
 }
 
 func newMemoryDocStore() *memoryDocStore {
@@ -104,16 +105,29 @@ func (m *memoryDocStore) ListDocuments(context.Context) ([]store.Document, error
 	return out, nil
 }
 
-func (m *memoryDocStore) CreateQueuedDocument(_ context.Context, doc store.Document, sourceFile string, jobID string) error {
+func (m *memoryDocStore) CreateQueuedDocument(_ context.Context, doc store.Document, sourceFile, jobID, requestID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pending = append(m.pending, store.IngestJob{JobID: jobID, Document: doc, FilePath: sourceFile, RequestID: requestID})
 	m.docs[doc.DocumentID] = doc
 	m.sourceFiles[doc.DocumentID] = sourceFile
 	m.jobs[jobID] = append(m.jobs[jobID], doc.Status)
 	return nil
 }
 
-func (m *memoryDocStore) UpdateJobStatus(_ context.Context, jobID, documentID, status, errMsg string) error {
+func (m *memoryDocStore) ClaimIngestJob(ctx context.Context, lease time.Duration) (*store.IngestJob, error) {
+	m.mu.Lock()
+	if len(m.pending) == 0 {
+		m.mu.Unlock()
+		return nil, nil
+	}
+	job := m.pending[0]
+	m.pending = m.pending[1:]
+	m.mu.Unlock()
+	return &job, m.UpdateJobStatus(ctx, job, "parsing", "")
+}
+func (m *memoryDocStore) UpdateJobStatus(_ context.Context, job store.IngestJob, status, errMsg string) error {
+	jobID, documentID := job.JobID, job.Document.DocumentID
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	doc, ok := m.docs[documentID]
@@ -127,7 +141,8 @@ func (m *memoryDocStore) UpdateJobStatus(_ context.Context, jobID, documentID, s
 	return nil
 }
 
-func (m *memoryDocStore) CompleteIngest(_ context.Context, jobID, documentID string, pages []store.PageRecord, chunks []store.ChunkRecord) error {
+func (m *memoryDocStore) CompleteIngest(_ context.Context, job store.IngestJob, pages []store.PageRecord, chunks []store.ChunkRecord) error {
+	jobID, documentID := job.JobID, job.Document.DocumentID
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	doc, ok := m.docs[documentID]
@@ -204,7 +219,6 @@ func waitForStatus(t *testing.T, mux *http.ServeMux, docID, want string) store.D
 func TestIngestUploadWorkerAndSHA256Idempotency(t *testing.T) {
 	mem := newMemoryDocStore()
 	var parserCalls atomic.Int32
-	var reloadCalls atomic.Int32
 
 	parserSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parserCalls.Add(1)
@@ -235,17 +249,7 @@ func TestIngestUploadWorkerAndSHA256Idempotency(t *testing.T) {
 	}))
 	defer parserSrv.Close()
 
-	retrievalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/reload" && r.Method == http.MethodPost {
-			reloadCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "reloaded"})
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer retrievalSrv.Close()
-
-	handler, err := NewHandler(mem, parserSrv.URL, retrievalSrv.URL, t.TempDir())
+	handler, err := NewHandler(mem, parserSrv.URL, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -292,14 +296,9 @@ func TestIngestUploadWorkerAndSHA256Idempotency(t *testing.T) {
 	if readyDoc.PageCount != 2 || readyDoc.Category != "policy" || readyDoc.Visibility != "internal" {
 		t.Fatalf("unexpected ready document: %+v", readyDoc)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for reloadCalls.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	if readyDoc.IndexStatus != "pending" {
+		t.Fatalf("unpublished document: %+v", readyDoc)
 	}
-	if reloadCalls.Load() != 1 {
-		t.Fatalf("retrieval reloadCalls = %d, want 1", reloadCalls.Load())
-	}
-
 	history := mem.historyForDoc("disclosure-policy-2025")
 	wantHistory := []string{"queued", "parsing", "indexing", "ready"}
 	if !slices.Equal(history, wantHistory) {
@@ -346,7 +345,7 @@ func TestIngestParserFailureMarksDocumentFailed(t *testing.T) {
 	}))
 	defer parserSrv.Close()
 
-	handler, err := NewHandler(mem, parserSrv.URL, "", t.TempDir())
+	handler, err := NewHandler(mem, parserSrv.URL, t.TempDir())
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -383,7 +382,7 @@ func TestIngestParserFailureMarksDocumentFailed(t *testing.T) {
 
 func TestIngestValidationAndReadiness(t *testing.T) {
 	mem := newMemoryDocStore()
-	handler, err := NewHandler(mem, "http://127.0.0.1:18085", "", t.TempDir())
+	handler, err := NewHandler(mem, "http://127.0.0.1:18085", t.TempDir())
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -531,7 +530,7 @@ func TestDocumentFileAndViewerEndpoints(t *testing.T) {
 	}
 	mem.sourceFiles["ext-only"] = outsideFile // Outside allowed roots, must NOT be served!
 
-	handler, err := NewHandler(mem, "http://127.0.0.1:18085", "", uploadDir)
+	handler, err := NewHandler(mem, "http://127.0.0.1:18085", uploadDir)
 	if err != nil {
 		t.Fatal(err)
 	}

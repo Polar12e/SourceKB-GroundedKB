@@ -137,7 +137,7 @@ paths:
             type: string
       responses:
         '200':
-          description: Document metadata
+          description: Document metadata. A ready document is searchable after index_status becomes visible.
           content:
             application/json:
               schema:

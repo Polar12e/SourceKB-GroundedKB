@@ -62,6 +62,13 @@
       "type": "integer",
       "minimum": 0
     },
+    "index_status": {
+      "description": "Publication of the current document version in the search snapshot.",
+      "enum": ["pending", "retrying", "visible"]
+    },
+    "index_attempts": {"type": "integer", "minimum": 0},
+    "index_error": {"type": "string"},
+    "indexed_at": {"type": "string", "format": "date-time"},
     "status": {
       "enum": ["queued", "parsing", "indexing", "ready", "failed"]
     }

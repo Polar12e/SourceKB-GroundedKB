@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,15 +22,6 @@ import (
 
 const jobTimeout = 2 * time.Minute
 
-type ingestJob struct {
-	JobID     string
-	Access    kbscope.Access
-	Document  store.Document
-	FilePath  string
-	Filename  string
-	RequestID string
-}
-
 type parseResponse struct {
 	DocumentID string              `json:"document_id"`
 	PageCount  int                 `json:"page_count"`
@@ -36,67 +29,81 @@ type parseResponse struct {
 	Chunks     []store.ChunkRecord `json:"chunks"`
 }
 
-// StartWorker processes queued ingest jobs sequentially until ctx is cancelled.
+// StartWorker drains PostgreSQL on startup, on local uploads and after lost
+// wakeups. A lease outlives the job deadline and is fenced by the attempt ID.
 func (h *Handler) StartWorker(ctx context.Context) {
-	for {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		job, err := h.store.ClaimIngestJob(ctx, jobTimeout+10*time.Second)
+		if err != nil && ctx.Err() == nil {
+			slog.Error("claim ingest job failed", "error", err)
+		}
+		if job != nil {
+			scope := kbscope.Access{KnowledgeBaseID: job.Document.KnowledgeBaseID, Write: true}
+			jobCtx, cancel := context.WithTimeout(kbscope.WithAccess(ctx, scope), jobTimeout)
+			h.processJob(jobCtx, *job)
+			cancel()
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case job := <-h.jobs:
-			jobCtx, cancel := context.WithTimeout(kbscope.WithAccess(ctx, job.Access), jobTimeout)
-			h.processJob(jobCtx, job)
-			cancel()
+		case <-h.wake:
+		case <-tick.C:
 		}
 	}
 }
 
-func (h *Handler) processJob(ctx context.Context, job ingestJob) {
+func (h *Handler) processJob(ctx context.Context, job store.IngestJob) {
 	docID := job.Document.DocumentID
-	if err := h.store.UpdateJobStatus(ctx, job.JobID, docID, "parsing", ""); err != nil {
-		slog.Error("update job to parsing failed", "job_id", job.JobID, "document_id", docID, "error", err)
-		return
+	fail := func(err error) {
+		// Cancellation leaves the attempt recoverable after its lease expires.
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Warn("ingest failed", "job_id", job.JobID, "document_id", docID, "error", err)
+		if saveErr := h.store.UpdateJobStatus(ctx, job, "failed", truncateText(err.Error(), 500)); saveErr != nil {
+			slog.Error("record ingest failure", "job_id", job.JobID, "error", saveErr)
+		}
 	}
-
 	parsed, err := h.callParser(ctx, job)
 	if err != nil {
-		slog.Warn("parser rejected document", "job_id", job.JobID, "document_id", docID, "error", err)
-		_ = h.store.UpdateJobStatus(ctx, job.JobID, docID, "failed", truncateText(err.Error(), 500))
+		fail(err)
 		return
 	}
-	if len(parsed.Pages) == 0 {
-		_ = h.store.UpdateJobStatus(ctx, job.JobID, docID, "failed", "parser returned zero pages")
+	if parsed.DocumentID != docID || len(parsed.Pages) == 0 || len(parsed.Chunks) == 0 {
+		fail(errors.New("parser returned a mismatched document or no indexable content"))
 		return
 	}
-
-	if err := h.store.UpdateJobStatus(ctx, job.JobID, docID, "indexing", ""); err != nil {
-		slog.Error("update job to indexing failed", "job_id", job.JobID, "document_id", docID, "error", err)
+	if err := h.store.UpdateJobStatus(ctx, job, "indexing", ""); err != nil {
+		slog.Error("update job to indexing failed", "job_id", job.JobID, "error", err)
 		return
 	}
-
-	if err := h.store.CompleteIngest(ctx, job.JobID, docID, parsed.Pages, parsed.Chunks); err != nil {
-		slog.Error("complete ingest failed", "job_id", job.JobID, "document_id", docID, "error", err)
-		_ = h.store.UpdateJobStatus(ctx, job.JobID, docID, "failed", truncateText(err.Error(), 500))
+	if err := h.store.CompleteIngest(ctx, job, parsed.Pages, parsed.Chunks); err != nil {
+		fail(err)
 		return
 	}
-
-	if h.retrievalURL != "" {
-		if err := h.reloadRetrieval(ctx, job.RequestID); err != nil {
-			slog.Warn("retrieval reload failed after ingest", "document_id", docID, "error", err)
-		}
-	}
-	slog.Info("document ingest ready", "job_id", job.JobID, "document_id", docID, "pages", len(parsed.Pages), "chunks", len(parsed.Chunks))
+	slog.Info("document stored, awaiting retrieval snapshot", "job_id", job.JobID, "document_id", docID)
 }
 
-func (h *Handler) callParser(ctx context.Context, job ingestJob) (*parseResponse, error) {
-	fileData, err := os.ReadFile(job.FilePath)
+func (h *Handler) callParser(ctx context.Context, job store.IngestJob) (*parseResponse, error) {
+	path := resolveCleanPath(job.FilePath)
+	if path == "" || filepath.Dir(path) != resolveCleanPath(h.uploadDir) {
+		return nil, errors.New("staged upload is missing or outside the upload directory")
+	}
+	fileData, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read staged file: %w", err)
 	}
 
+	if fmt.Sprintf("%x", sha256.Sum256(fileData)) != job.Document.SHA256 {
+		return nil, errors.New("staged upload checksum mismatch")
+	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
-	part, err := writer.CreateFormFile("file", job.Filename)
+	part, err := writer.CreateFormFile("file", strings.TrimPrefix(filepath.Base(path), job.JobID+"_"))
 	if err != nil {
 		return nil, fmt.Errorf("create parser multipart file: %w", err)
 	}
@@ -145,27 +152,6 @@ func (h *Handler) callParser(ctx context.Context, job ingestJob) (*parseResponse
 	return &parsed, nil
 }
 
-func (h *Handler) reloadRetrieval(ctx context.Context, requestID string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.retrievalURL+"/reload", http.NoBody)
-	if err != nil {
-		return err
-	}
-	if requestID != "" {
-		req.Header.Set("X-Request-ID", requestID)
-	}
-	kbscope.ForwardAuthorization(ctx, req)
-	resp, err := h.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	return nil
-}
-
 func extractErrorMessage(body []byte) string {
 	var parsed errorBody
 	if err := json.Unmarshal(body, &parsed); err == nil && strings.TrimSpace(parsed.Error.Message) != "" {
@@ -178,5 +164,5 @@ func truncateText(value string, maxBytes int) string {
 	if len(value) <= maxBytes {
 		return value
 	}
-	return value[:maxBytes]
+	return strings.ToValidUTF8(value[:maxBytes], "")
 }

@@ -48,8 +48,18 @@
       }
     ],
     "expected": {
-      "value": "部门总监",
-      "unit": ""
+      "facts": [
+        {
+          "name": "审批人",
+          "value": "部门总监",
+          "unit": ""
+        },
+        {
+          "name": "旺季上浮比例",
+          "value": "20",
+          "unit": "%"
+        }
+      ]
     },
     "split": "dev"
   },
@@ -146,8 +156,14 @@
       }
     ],
     "expected": {
-      "value": "20",
-      "unit": "日"
+      "facts": [
+        {
+          "name": "年度大会通知期限",
+          "value": "20",
+          "unit": "日",
+          "subject": "年度股东大会"
+        }
+      ]
     },
     "split": "holdout"
   },
@@ -168,8 +184,15 @@
       }
     ],
     "expected": {
-      "value": "120000",
-      "unit": "千元"
+      "facts": [
+        {
+          "name": "2025 年营业收入",
+          "value": "120000",
+          "unit": "千元",
+          "subject": "营业收入",
+          "period": "2025"
+        }
+      ]
     },
     "split": "dev"
   },
@@ -250,8 +273,28 @@
       }
     ],
     "expected": {
-      "value": "600",
-      "unit": "元"
+      "facts": [
+        {
+          "name": "旺季上限",
+          "value": "600",
+          "unit": "元",
+          "calculation": {
+            "operation": "increase",
+            "operands": [
+              {
+                "value": "500",
+                "unit": "元",
+                "evidence_index": 0
+              },
+              {
+                "value": "20",
+                "unit": "%",
+                "evidence_index": 0
+              }
+            ]
+          }
+        }
+      ]
     },
     "split": "holdout"
   }

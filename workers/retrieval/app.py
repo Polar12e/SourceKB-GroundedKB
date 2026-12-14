@@ -11,8 +11,9 @@ import logging
 import os
 import threading
 import uuid
+from collections.abc import Callable, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -27,7 +28,9 @@ from core.text import page_lines
 from workers.embedding.embedding import EmbeddingError
 
 from .access import AccessPolicy
+from .filters import matches_filters, normalize_filters
 from .pipeline import build_channel
+from .publication import Publisher
 
 log = logging.getLogger(__name__)
 
@@ -98,15 +101,44 @@ class ReadResponse(BaseModel):
     source_url: str | None = None
 
 
-def _index_counts(active) -> tuple[int, int]:
+class ListDocumentsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filters: dict[str, str] = Field(default_factory=dict)
+
+
+class DocumentSummary(BaseModel):
+    document_id: str
+    title: str = ""
+    company: str = ""
+    year: int = 0
+    doc_type: str = ""
+    category: str = ""
+    visibility: str = ""
+    lifecycle_status: str = ""
+    effective_date: str = ""
+    page_count: int = 0
+    source_url: str | None = None
+
+
+class ListDocumentsResponse(BaseModel):
+    documents: list[DocumentSummary] = Field(default_factory=list)
+
+
+def _pages_map(active) -> Mapping[tuple[str, int], str]:
     pages = getattr(active, "pages", None)
-    docs = getattr(active, "documents", None)
     if pages is None and hasattr(active, "channels"):
         for _, sub, _ in active.channels:
             if hasattr(sub, "pages"):
                 pages = sub.pages
                 break
-    return len(docs or {}), len(pages or {})
+    return pages or {}
+
+
+def _index_counts(active) -> tuple[int, int]:
+    pages = _pages_map(active)
+    docs = getattr(active, "documents", None)
+    return len(docs or {}), len(pages)
 
 
 def _default_index():
@@ -124,10 +156,7 @@ def _default_index():
     if dsn:
         from .pg_store import load_from_postgres
 
-        try:
-            pages, documents = load_from_postgres(dsn)
-        except Exception:
-            pages, documents = [], {}
+        pages, documents = load_from_postgres(dsn)
         return build_channel(channel, pages, documents, config)
 
     corpus = os.getenv("RETRIEVAL_CORPUS")
@@ -145,11 +174,34 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
 
     policy = AccessPolicy()
     index_loader = loader or _default_index
-    active = index if index is not None else index_loader()
-    application = FastAPI(title="GroundedKB Retrieval", version="0.1.0")
-    application.state.index = active
+    dsn = os.getenv("DATABASE_URL", "").strip() if index is None and loader is None else ""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if not dsn:
+            yield
+            return
+        stop = threading.Event()
+        worker = threading.Thread(target=publisher.run, args=(stop,), daemon=True, name="publish-index")
+        worker.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            worker.join(timeout=5)
+
+    application = FastAPI(title="GroundedKB Retrieval", version="0.1.0", lifespan=lifespan)
     application.state.lock = threading.RLock()
-    reload_lock = threading.Lock()
+
+    def swap(snapshot):
+        with application.state.lock:
+            application.state.index = snapshot
+
+    publisher = Publisher(dsn, index_loader, swap)
+    if index is None:
+        publisher.refresh(force=True)
+    else:
+        swap(index)
 
     @application.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -157,7 +209,7 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
         request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
-        if request.url.path in {"/search", "/read", "/reload"}:
+        if request.url.path in {"/search", "/read", "/reload", "/documents/list"}:
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -226,17 +278,14 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
     @application.post("/reload", tags=["system"])
     def reload_index(request: Request) -> dict[str, object]:
         policy.authorize(request, write=True)
-        with reload_lock:
-            try:
-                rebuilt = index_loader()
-            except (EmbeddingError, PostgresError) as exc:
-                log.exception("Retrieval reload failed")
-                raise HTTPException(status_code=503, detail="retrieval reload failed") from exc
-            with application.state.lock:
-                application.state.index = rebuilt
-                if policy.grants:
-                    return {"status": "reloaded"}
-                docs_count, pages_count = _index_counts(rebuilt)
+        try:
+            rebuilt = publisher.refresh(force=True)
+        except Exception as exc:
+            log.exception("Retrieval reload failed")
+            raise HTTPException(status_code=503, detail="retrieval reload failed") from exc
+        if policy.grants:
+            return {"status": "reloaded"}
+        docs_count, pages_count = _index_counts(rebuilt)
         return {
             "status": "reloaded",
             "documents": docs_count,
@@ -334,6 +383,61 @@ def create_app(index=None, loader: Callable[[], object] | None = None) -> FastAP
             lifecycle_status=(meta.lifecycle_status or None) if meta is not None else None,
             source_url=(meta.source_url or None) if meta is not None else None,
         )
+
+    @application.post(
+        "/documents/list",
+        response_model=ListDocumentsResponse,
+        response_model_exclude_none=True,
+        tags=["retrieval"],
+    )
+    def list_documents(request: Request, body: ListDocumentsRequest) -> ListDocumentsResponse:
+        access = policy.authorize(request)
+        raw_filters = access.filters(body.filters)
+        try:
+            active_filters = normalize_filters(raw_filters)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        with application.state.lock:
+            current = application.state.index
+        documents = getattr(current, "documents", {}) or {}
+        pages = _pages_map(current)
+        page_counts: dict[str, int] = {}
+        for doc_id, _page_no in pages:
+            page_counts[doc_id] = page_counts.get(doc_id, 0) + 1
+
+        candidate_ids = sorted(set(documents) | set(page_counts))
+        summaries: list[DocumentSummary] = []
+        for doc_id in candidate_ids:
+            if not access.can_read(doc_id, documents):
+                continue
+            if not matches_filters(doc_id, documents, active_filters):
+                continue
+            meta = documents.get(doc_id)
+            if meta is None:
+                summaries.append(
+                    DocumentSummary(
+                        document_id=doc_id,
+                        page_count=page_counts.get(doc_id, 0),
+                    )
+                )
+                continue
+            summaries.append(
+                DocumentSummary(
+                    document_id=doc_id,
+                    title=meta.title,
+                    company=meta.company,
+                    year=meta.year,
+                    doc_type=meta.doc_type,
+                    category=meta.category,
+                    visibility=meta.visibility,
+                    lifecycle_status=meta.lifecycle_status,
+                    effective_date=meta.effective_date,
+                    page_count=page_counts.get(doc_id, 0),
+                    source_url=meta.source_url or None,
+                )
+            )
+        return ListDocumentsResponse(documents=summaries)
 
     return application
 

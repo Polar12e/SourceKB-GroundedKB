@@ -48,6 +48,10 @@ def test_retrieval_uses_the_token_scope_for_search_read_and_reload(monkeypatch) 
     assert read("report", finance).json()["text"] == "retention 7 years"
     assert read("rules", finance).status_code == 404
     assert read("legacy", policy).status_code == 404
+    assert [d["document_id"] for d in client.post("/documents/list", json={}, headers=finance).json()["documents"]] == ["report"]
+    assert [d["document_id"] for d in client.post("/documents/list", json={}, headers=policy).json()["documents"]] == ["rules"]
+    assert client.post("/documents/list", json={"filters": {"knowledge_base_id": "policy"}}, headers=finance).status_code == 403
+    assert client.post("/documents/list", json={}).status_code == 401
     assert client.post("/reload", headers=finance).status_code == 403
     assert client.post("/reload", headers=policy).json() == {"status": "reloaded"}
     assert "documents" not in client.get("/readyz").json()

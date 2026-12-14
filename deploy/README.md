@@ -40,13 +40,13 @@ docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.semantic
 curl -fsS http://127.0.0.1:8081/readyz
 ```
 
-语义编排启动本地 `multilingual-e5-small` Embedding API，并将 `/search` 和 `/ask` 的检索切到 `pgvector-rerank`。首启会批量回填已就绪分块并创建余弦 HNSW 索引。回填逐批提交，重启或重新调用 `POST /reload` 会补齐缺失及内容有变的分块。后续上传沿用 ingest 的热重载通知。模型权重保存在 `.cache/models/multilingual-e5-small`，API 对宿主机只绑定回环地址 `127.0.0.1:18086`。
+语义编排启动本地 `multilingual-e5-small` Embedding API，并将 `/search` 和 `/ask` 的检索切到 `pgvector-rerank`。首启会批量回填已就绪分块并创建余弦 HNSW 索引。回填逐批提交，重启或重新调用 `POST /reload` 会补齐缺失及内容有变的分块。后续上传由 Retrieval 自动扫描数据库中的待发布版本。模型权重保存在 `.cache/models/multilingual-e5-small`，API 对宿主机只绑定回环地址 `127.0.0.1:18086`。
 
 `/readyz` 返回当前通道、模型版本和索引名称。只在本地匿名模式返回全库计数。需要切换通道时，通过语义编排启动命令环境设置 `RETRIEVAL_CHANNEL=expanded`（词法）、`pgvector`（纯向量）或 `pgvector-hybrid`（融合）。
 
 ## 知识库访问范围
 
-既有 PostgreSQL 数据卷升级时，先执行幂等迁移，再启动新服务。已有文档会归入 `default`。新数据卷会在初始化时执行同一份 SQL。
+既有 PostgreSQL 数据卷升级时，先执行幂等迁移，再启动新服务。尚无知识库字段的已有文档会归入 `default`。升级任务恢复与快照发布时，先停旧版写入进程，保留原上传卷和挂载路径，执行下方迁移，再一起更新 Ingest 和 Retrieval。历史就绪文档会在新检索进程启动时确认可见性。新数据卷会在初始化时执行同一份 SQL。
 
 ```bash
 docker compose --env-file .env -f deploy/compose.yaml exec -T postgres \
@@ -97,7 +97,19 @@ curl -X POST http://127.0.0.1:8080/documents \
   -F 'lifecycle_status=effective'
 ```
 
-上传后可通过 `GET http://127.0.0.1:8080/documents/{document_id}` 轮询 `status`（`queued -> parsing -> indexing -> ready`），完成后 `ingest` 会自动通知 `retrieval` 调用 `POST /reload` 热切换索引。
+上传后轮询 `GET /documents/{document_id}`。列表和重复上传也会返回同样的状态字段。
+
+| status | index_status | 处理方式 |
+|---|---|---|
+| queued / parsing / indexing | pending | 等待解析与写入 |
+| failed | pending | 解析或存储失败，检查 Ingest 日志与上传卷，处理后重新上传 |
+| ready | pending | 可浏览原文，等待检索服务构建快照 |
+| ready | retrying | 上次刷新失败。通过 `index_attempts` 和 `index_error` 观察重试 |
+| ready | visible | 该版本已进入检索快照，`indexed_at` 为确认时间 |
+
+默认单进程 Retrieval 每秒检查待发布文档，合并同批上传。构建失败保留旧快照，按 2、4、8 秒等间隔重试，最长 60 秒。可用原有写权限手工调用 `POST /reload`，无需重复上传。数据库完全不可用时无法写回状态，应同时检查服务日志与 `/readyz`。`visible` 表示最近一次发布成功，不代表服务当前健康，也不保证每个查询命中。当前只支持单个 Retrieval 发布进程，不支持多个独立快照之间的同步。
+
+Ingest 启动即扫描任务并每两秒补扫。任务超时 120 秒，租约 130 秒。异常中断后等待租约到期即可自动接管，从原文件重新解析。原件缺失或摘要不符会标记失败。任务不存储调用令牌。
 
 2. 导入已解析本地语料（`pages.jsonl` + `documents.json`）：
 

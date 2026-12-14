@@ -79,7 +79,11 @@ type errorBody struct {
 	} `json:"error"`
 }
 
-const defaultMaxAgentSteps = 5
+const (
+	defaultMaxAgentSteps   = 8
+	defaultMaxAnswerTokens = 2048
+	defaultModelName       = "deepseek-chat"
+)
 
 // TraceRecorder persists completed /ask execution telemetry when configured.
 type TraceRecorder interface {
@@ -93,6 +97,8 @@ type Handler struct {
 	modelURL      string
 	llmEnabled    bool
 	maxSteps      int
+	maxTokens     int
+	model         string
 	publicBaseURL string
 	client        *http.Client
 	modelClient   *http.Client
@@ -109,10 +115,32 @@ func (h *Handler) WithTraceRecorder(recorder TraceRecorder) *Handler {
 	return h
 }
 
+// WithMaxTokens sets the per-turn completion token cap for LLM calls.
+func (h *Handler) WithMaxTokens(maxTokens int) *Handler {
+	if maxTokens > 0 {
+		h.maxTokens = maxTokens
+	}
+	return h
+}
+
 // WithPublicBaseURL sets the external base URL (e.g. http://127.0.0.1:8080) prefixed onto citation links.
 func (h *Handler) WithPublicBaseURL(baseURL string) *Handler {
 	h.publicBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	return h
+}
+
+func (h *Handler) modelName() string {
+	if strings.TrimSpace(h.model) != "" {
+		return h.model
+	}
+	return defaultModelName
+}
+
+func (h *Handler) answerMaxTokens() int {
+	if h.maxTokens > 0 {
+		return h.maxTokens
+	}
+	return defaultMaxAnswerTokens
 }
 
 func (h *Handler) buildCitationURL(documentID, sourceURL string, page, lineStart, lineEnd int) string {
@@ -164,6 +192,8 @@ func NewHandlerWithOptions(retrievalURL, modelGatewayURL string, enabled bool, m
 		modelURL:     modelURL,
 		llmEnabled:   enabled,
 		maxSteps:     maxSteps,
+		maxTokens:    defaultMaxAnswerTokens,
+		model:        defaultModelName,
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -275,36 +305,45 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	retrievalStarted := time.Now()
-	hits, statusCode, err := h.searchRetrieval(r.Context(), requestID, request.Question, request.Filters, topK)
-	retrievalMS := time.Since(retrievalStarted).Milliseconds()
-	if err != nil {
-		var retErr *retrievalHTTPError
-		if errors.As(err, &retErr) {
-			if statusCode == http.StatusForbidden {
-				writeError(w, http.StatusForbidden, "knowledge_base_forbidden", retErr.message)
-			} else if statusCode >= 400 && statusCode < 500 {
-				writeError(w, http.StatusBadRequest, "retrieval_rejected", retErr.message)
-			} else {
-				writeError(w, http.StatusBadGateway, "retrieval_error", retErr.message)
-			}
-			return
-		}
-		if statusCode == http.StatusInternalServerError {
-			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		} else if statusCode == http.StatusBadGateway && err.Error() == "invalid retrieval JSON" {
-			writeError(w, http.StatusBadGateway, "retrieval_error", err.Error())
+	traceID := requestID
+	if h.llmEnabled {
+		h.serveLLM(w, r, started, traceID, request, topK)
+		return
+	}
+	h.serveExtractive(w, r, started, traceID, request, topK)
+}
+
+func (h *Handler) writeRetrievalError(w http.ResponseWriter, statusCode int, err error) {
+	var retErr *retrievalHTTPError
+	if errors.As(err, &retErr) {
+		if statusCode == http.StatusForbidden {
+			writeError(w, http.StatusForbidden, "knowledge_base_forbidden", retErr.message)
+		} else if statusCode >= 400 && statusCode < 500 {
+			writeError(w, http.StatusBadRequest, "retrieval_rejected", retErr.message)
 		} else {
-			writeError(w, http.StatusBadGateway, "retrieval_unavailable", err.Error())
+			writeError(w, http.StatusBadGateway, "retrieval_error", retErr.message)
 		}
 		return
 	}
+	if statusCode == http.StatusInternalServerError {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	} else if statusCode == http.StatusBadGateway && err.Error() == "invalid retrieval JSON" {
+		writeError(w, http.StatusBadGateway, "retrieval_error", err.Error())
+	} else {
+		writeError(w, http.StatusBadGateway, "retrieval_unavailable", err.Error())
+	}
+}
 
-	traceID := requestID
+func (h *Handler) serveExtractive(w http.ResponseWriter, r *http.Request, started time.Time, traceID string, request askRequest, topK int) {
+	retrievalStarted := time.Now()
+	hits, statusCode, err := h.searchRetrieval(r.Context(), traceID, request.Question, request.Filters, topK)
+	retrievalMS := time.Since(retrievalStarted).Milliseconds()
+	if err != nil {
+		h.writeRetrievalError(w, statusCode, err)
+		return
+	}
+
 	if len(hits) == 0 {
-		if h.llmEnabled {
-			slog.Info("llm skipped", "reason", "no retrieved hits", "trace_id", traceID)
-		}
 		h.logAndRecordTrace(r.Context(), store.AgentTrace{
 			TraceID:        traceID,
 			Question:       request.Question,
@@ -323,16 +362,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	verified := make([]searchHit, 0, len(hits))
-	for _, hit := range hits {
-		if verifyHit(hit) {
-			verified = append(verified, hit)
-		}
-	}
+	verified := filterVerifiedHits(hits)
 	if len(verified) == 0 {
-		if h.llmEnabled {
-			slog.Info("llm skipped", "reason", "no verifiable evidence", "trace_id", traceID)
-		}
 		h.logAndRecordTrace(r.Context(), store.AgentTrace{
 			TraceID:        traceID,
 			Question:       request.Question,
@@ -351,7 +382,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if calculated, handled := h.compareLodging(r.Context(), requestID, request.Question, verified); handled {
+	if calculated, handled := h.compareLodging(r.Context(), traceID, request.Question, verified); handled {
 		calculated.TraceID = traceID
 		h.logAndRecordTrace(r.Context(), store.AgentTrace{
 			TraceID: traceID, Question: request.Question, Outcome: "policy_comparison",
@@ -362,52 +393,132 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	warning := extractiveWarning
+	out := h.extractiveAnswer(request.Question, verified, extractiveWarning)
+	out.TraceID = traceID
 	outcome := "extractive"
-	fallbackReason := ""
-	if h.llmEnabled {
-		llmStarted := time.Now()
-		generated, trace, err := h.answerWithLLM(r.Context(), requestID, request.Question, verified, request.Filters)
-		llmMS := time.Since(llmStarted).Milliseconds()
-		if err == nil {
-			generated.TraceID = traceID
-			h.logAndRecordTrace(r.Context(), store.AgentTrace{
-				TraceID:          traceID,
-				Question:         request.Question,
-				Outcome:          trace.Outcome,
-				Status:           generated.Status,
-				Steps:            trace.Steps,
-				Tools:            trace.Tools,
-				PromptTokens:     trace.PromptTokens,
-				CompletionTokens: trace.CompletionTokens,
-				RetrievalMS:      retrievalMS,
-				LLMMS:            llmMS,
-				TotalMS:          time.Since(started).Milliseconds(),
-				CitationsCount:   len(generated.Citations),
-			})
-			writeJSON(w, http.StatusOK, generated)
-			return
-		}
-		fallbackReason = err.Error()
-		outcome = "fallback"
-		slog.Warn("llm answer rejected", "reason", err, "trace_id", traceID)
-		warning = fallbackWarning
-	}
-
-	fallback := h.extractiveAnswer(request.Question, verified, warning)
-	fallback.TraceID = traceID
-	if fallback.Status != "ok" {
+	if out.Status != "ok" {
 		outcome += "_insufficient"
 	}
 	h.logAndRecordTrace(r.Context(), store.AgentTrace{
 		TraceID:        traceID,
 		Question:       request.Question,
 		Outcome:        outcome,
-		Status:         fallback.Status,
-		FallbackReason: fallbackReason,
+		Status:         out.Status,
 		RetrievalMS:    retrievalMS,
 		TotalMS:        time.Since(started).Milliseconds(),
-		CitationsCount: len(fallback.Citations),
+		CitationsCount: len(out.Citations),
+	})
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.Time, traceID string, request askRequest, topK int) {
+	ctx := r.Context()
+
+	catalogStarted := time.Now()
+	catalog, hasCatalog, catalogStatus, err := h.listRetrievalDocuments(ctx, traceID, request.Filters)
+	retrievalMS := time.Since(catalogStarted).Milliseconds()
+	if err != nil {
+		h.writeRetrievalError(w, catalogStatus, err)
+		return
+	}
+
+	planStarted := time.Now()
+	plan, planUsage, planErr := h.planIntake(ctx, traceID, request.Question, request.Filters, catalog, hasCatalog)
+	llmMS := time.Since(planStarted).Milliseconds()
+	if planErr != nil {
+		slog.Warn("intake planning skipped", "reason", planErr, "trace_id", traceID)
+	} else {
+		slog.Info("intake plan",
+			"trace_id", traceID,
+			"intent", plan.Intent,
+			"queries", plan.Queries,
+			"inferred_filters", plan.Filters,
+		)
+	}
+
+	searchStarted := time.Now()
+	hits, verified, effectiveFilters, searchStatus, err := h.executeIntakeRetrieval(
+		ctx, traceID, request.Question, request.Filters, topK, catalog, hasCatalog, plan,
+	)
+	retrievalMS += time.Since(searchStarted).Milliseconds()
+	if err != nil {
+		h.writeRetrievalError(w, searchStatus, err)
+		return
+	}
+
+	agentStarted := time.Now()
+	generated, trace, err := h.answerWithLLM(ctx, traceID, agentRunInput{
+		question:        request.Question,
+		hits:            verified,
+		filters:         request.Filters,
+		catalog:         catalog,
+		hasCatalog:      hasCatalog,
+		plan:            plan,
+		effectiveFilter: effectiveFilters,
+		topK:            topK,
+	})
+	llmMS += time.Since(agentStarted).Milliseconds()
+	trace.PromptTokens += planUsage.PromptTokens
+	trace.CompletionTokens += planUsage.CompletionTokens
+
+	if err == nil {
+		generated.TraceID = traceID
+		h.logAndRecordTrace(ctx, store.AgentTrace{
+			TraceID:          traceID,
+			Question:         request.Question,
+			Outcome:          trace.Outcome,
+			Status:           generated.Status,
+			Steps:            trace.Steps,
+			Tools:            trace.Tools,
+			PromptTokens:     trace.PromptTokens,
+			CompletionTokens: trace.CompletionTokens,
+			RetrievalMS:      retrievalMS,
+			LLMMS:            llmMS,
+			TotalMS:          time.Since(started).Milliseconds(),
+			CitationsCount:   len(generated.Citations),
+		})
+		writeJSON(w, http.StatusOK, generated)
+		return
+	}
+
+	fallbackReason := err.Error()
+	slog.Warn("llm answer rejected", "reason", err, "trace_id", traceID)
+
+	var fallback answer
+	outcome := "fallback"
+	if len(verified) > 0 {
+		if calculated, handled := h.compareLodging(ctx, traceID, request.Question, verified); handled {
+			fallback = calculated
+			outcome = "fallback_policy_comparison"
+		} else {
+			fallback = h.extractiveAnswer(request.Question, verified, fallbackWarning)
+			if fallback.Status != "ok" {
+				outcome += "_insufficient"
+			}
+		}
+	} else if len(hits) > 0 {
+		fallback = answer{Answer: abstainUnverified, Status: "unverified", Citations: []citation{}}
+		outcome = "fallback_unverified"
+	} else {
+		fallback = answer{Answer: abstainNoEvidence, Status: "insufficient_evidence", Citations: []citation{}}
+		outcome = "fallback_insufficient"
+	}
+
+	fallback.TraceID = traceID
+	h.logAndRecordTrace(ctx, store.AgentTrace{
+		TraceID:          traceID,
+		Question:         request.Question,
+		Outcome:          outcome,
+		Status:           fallback.Status,
+		FallbackReason:   fallbackReason,
+		Steps:            trace.Steps,
+		Tools:            trace.Tools,
+		PromptTokens:     trace.PromptTokens,
+		CompletionTokens: trace.CompletionTokens,
+		RetrievalMS:      retrievalMS,
+		LLMMS:            llmMS,
+		TotalMS:          time.Since(started).Milliseconds(),
+		CitationsCount:   len(fallback.Citations),
 	})
 	writeJSON(w, http.StatusOK, fallback)
 }
@@ -429,6 +540,9 @@ func (h *Handler) citationsFor(items []evidenceItem) []citation {
 }
 
 func (h *Handler) extractiveAnswer(question string, hits []searchHit, warning string) answer {
+	if len(hits) == 0 {
+		return insufficientAnswer()
+	}
 	items := make([]evidenceItem, 0, len(hits))
 	for _, hit := range hits {
 		items = append(items, evidenceFromHit(hit))

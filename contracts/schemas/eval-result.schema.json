@@ -22,6 +22,11 @@
         "mrr": {"type": "number", "minimum": 0, "maximum": 1},
         "citation_precision": {"type": "number", "minimum": 0, "maximum": 1},
         "citation_recall": {"type": "number", "minimum": 0, "maximum": 1},
+        "fact_accuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "faithfulness": {"type": "number", "minimum": 0, "maximum": 1},
         "abstention": {"type": "number", "minimum": 0, "maximum": 1}
       }
@@ -36,6 +41,31 @@
     },
     "answer": {
       "$ref": "answer.schema.json"
+    },
+    "facts": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "answer_match",
+          "evidence_match"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "answer_match": {
+            "type": "boolean"
+          },
+          "evidence_match": {
+            "type": "boolean"
+          }
+        }
+      }
     },
     "error": {
       "type": "string"

@@ -19,7 +19,6 @@ import (
 func main() {
 	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	parserURL := config.EnvOr("PARSER_URL", "http://127.0.0.1:8085")
-	retrievalURL := config.EnvOr("RETRIEVAL_URL", "http://127.0.0.1:8081")
 	uploadDir := config.EnvOr("INGEST_UPLOAD_DIR", filepath.Join(os.TempDir(), "grounded-kb-uploads"))
 	dataDir := config.EnvOr("INGEST_READONLY_DATA_DIR", "/data/private/pdfs")
 	policy, err := kbscope.Load()
@@ -41,7 +40,7 @@ func main() {
 		pgStore = opened
 		defer func() { _ = pgStore.Close() }()
 
-		h, err := ingest.NewHandler(pgStore, parserURL, retrievalURL, uploadDir)
+		h, err := ingest.NewHandler(pgStore, parserURL, uploadDir)
 		if err != nil {
 			slog.Error("invalid ingest handler configuration", "error", err)
 			os.Exit(1)

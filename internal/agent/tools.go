@@ -28,23 +28,61 @@ type evidenceItem struct {
 }
 
 type evidencePool struct {
-	byID         map[string]evidenceItem
-	order        []string
-	calculations []calculation
-	toolsUsed    []string
+	byID          map[string]evidenceItem
+	order         []string
+	allowedDocs   map[string]bool
+	catalogLoaded bool
+	calculations  []calculation
+	toolsUsed     []string
 }
 
-func newEvidencePool(initial []searchHit) *evidencePool {
+func newEvidencePool(initial []searchHit, limit int) *evidencePool {
+	if limit <= 0 {
+		limit = 10
+	}
 	pool := &evidencePool{
-		byID: make(map[string]evidenceItem, len(initial)),
+		byID:        make(map[string]evidenceItem, len(initial)),
+		allowedDocs: make(map[string]bool),
 	}
 	for index, hit := range initial {
-		if index >= 5 {
+		if index >= limit {
 			break
 		}
 		pool.addHit(hit)
 	}
 	return pool
+}
+
+func (p *evidencePool) items() []evidenceItem {
+	out := make([]evidenceItem, 0, len(p.order))
+	for _, id := range p.order {
+		if item, ok := p.byID[id]; ok {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (p *evidencePool) setAllowedDocuments(docs []documentSummary) {
+	p.catalogLoaded = true
+	if p.allowedDocs == nil {
+		p.allowedDocs = make(map[string]bool, len(docs))
+	}
+	for _, doc := range docs {
+		if doc.DocumentID != "" {
+			p.allowedDocs[doc.DocumentID] = true
+		}
+	}
+}
+
+func (p *evidencePool) allowDocument(documentID string) {
+	if documentID == "" {
+		return
+	}
+	if p.allowedDocs == nil {
+		p.allowedDocs = make(map[string]bool)
+	}
+	p.allowedDocs[documentID] = true
 }
 
 func (p *evidencePool) addHit(hit searchHit) {
@@ -56,6 +94,7 @@ func (p *evidencePool) addHit(hit searchHit) {
 		p.order = append(p.order, item.ID)
 	}
 	p.byID[item.ID] = item
+	p.allowDocument(hit.DocumentID)
 }
 
 func evidenceFromHit(hit searchHit) evidenceItem {
@@ -86,6 +125,7 @@ func (p *evidencePool) addRead(resp readResponse) string {
 		p.order = append(p.order, id)
 	}
 	p.byID[id] = item
+	p.allowDocument(resp.DocumentID)
 	return id
 }
 
@@ -98,9 +138,24 @@ func (p *evidencePool) hasDocument(documentID string) bool {
 	return false
 }
 
+func (p *evidencePool) isDocumentAllowed(documentID string, filters map[string]string) bool {
+	if !hasNonEmptyFilter(filters) {
+		return true
+	}
+	return p.allowedDocs[documentID] || p.hasDocument(documentID)
+}
+
 type readRequest struct {
 	DocumentID string `json:"document_id"`
 	Page       int    `json:"page"`
+	LineStart  *int   `json:"line_start,omitempty"`
+	LineEnd    *int   `json:"line_end,omitempty"`
+}
+
+type toolReadArgs struct {
+	DocumentID string `json:"document_id"`
+	Page       int    `json:"page"`
+	EndPage    *int   `json:"end_page,omitempty"`
 	LineStart  *int   `json:"line_start,omitempty"`
 	LineEnd    *int   `json:"line_end,omitempty"`
 }
@@ -136,6 +191,23 @@ func agentToolSpecs() []toolDefinition {
 		{
 			Type: "function",
 			Function: toolFunctionSchema{
+				Name:        "list_documents",
+				Description: "List documents accessible within the current request filters (document_id, title, company, year, doc_type, category, visibility, lifecycle_status, page_count). Use this to discover documents or verify available versions.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"filters": map[string]any{
+							"type":                 "object",
+							"additionalProperties": map[string]any{"type": "string"},
+							"description":          "Optional metadata filters to narrow the list (company, year, doc_type, category, visibility, lifecycle_status, document_id).",
+						},
+					},
+				},
+			},
+		},
+		{
+			Type: "function",
+			Function: toolFunctionSchema{
 				Name:        "search_knowledge_base",
 				Description: "Search within the user's document filters and return chunks with chunk_id, page, and line range. Tool filters can narrow the search.",
 				Parameters: map[string]any{
@@ -153,12 +225,13 @@ func agentToolSpecs() []toolDefinition {
 			Type: "function",
 			Function: toolFunctionSchema{
 				Name:        "read_page",
-				Description: "Read a page or line range in a retrieved document when a chunk omits table headers, units, or policy exception clauses.",
+				Description: "Read a page, line range, or short contiguous page range (end_page, up to 5 pages) of an accessible document to inspect table of contents, table headers, units, or surrounding clauses.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"document_id": map[string]any{"type": "string"},
 						"page":        map[string]any{"type": "integer"},
+						"end_page":    map[string]any{"type": "integer", "description": "Optional inclusive end page (capped at page + 4)."},
 						"line_start":  map[string]any{"type": "integer"},
 						"line_end":    map[string]any{"type": "integer"},
 					},
@@ -170,16 +243,32 @@ func agentToolSpecs() []toolDefinition {
 			Type: "function",
 			Function: toolFunctionSchema{
 				Name:        "calc",
-				Description: "Evaluate arithmetic (+, -, *, /, parentheses, commas, %) using values from the evidence. Cite every source needed to reproduce the calculation.",
+				Description: "Evaluate arithmetic (+, -, *, /, parentheses, commas, %) and unit conversions using values from the evidence. Cite every source needed to reproduce the calculation.",
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"expression": map[string]any{"type": "string", "description": "Arithmetic expression, e.g. (130115 - 120000) / 120000 * 100"},
+						"expression": map[string]any{"type": "string", "description": "Arithmetic or unit-conversion expression, e.g. (130115 - 120000) / 120000 * 100 or (204785 - 184504) / 100"},
 					},
 					"required": []string{"expression"},
 				},
 			},
 		},
+	}
+}
+
+func readPagePayload(evidenceID string, pageResp readResponse) map[string]any {
+	return map[string]any{
+		"evidence_id":      evidenceID,
+		"document_id":      pageResp.DocumentID,
+		"page":             pageResp.Page,
+		"line_start":       pageResp.LineStart,
+		"line_end":         pageResp.LineEnd,
+		"total_lines":      pageResp.TotalLines,
+		"title":            pageResp.Title,
+		"category":         pageResp.Category,
+		"visibility":       pageResp.Visibility,
+		"lifecycle_status": pageResp.LifecycleStatus,
+		"text":             pageResp.Text,
 	}
 }
 
@@ -215,6 +304,38 @@ func (h *Handler) readRetrievalPage(ctx context.Context, requestID string, req r
 func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs string, pool *evidencePool, filters map[string]string) string {
 	pool.toolsUsed = append(pool.toolsUsed, name)
 	switch name {
+	case "list_documents":
+		var args struct {
+			Filters map[string]string `json:"filters"`
+		}
+		if strings.TrimSpace(rawArgs) != "" {
+			if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
+				return mustJSON(map[string]string{"error": "invalid list_documents arguments"})
+			}
+		}
+		scoped := mergeScopedFilters(args.Filters, filters)
+		docs, supported, _, err := h.listRetrievalDocuments(ctx, requestID, scoped)
+		if err != nil {
+			return mustJSON(map[string]string{"error": err.Error()})
+		}
+		if !supported {
+			return mustJSON(map[string]string{"error": "document catalog endpoint unavailable"})
+		}
+		for _, doc := range docs {
+			pool.allowDocument(doc.DocumentID)
+		}
+		const maxListDocs = 50
+		truncated := len(docs) > maxListDocs
+		shown := docs
+		if truncated {
+			shown = docs[:maxListDocs]
+		}
+		return mustJSON(map[string]any{
+			"documents": shown,
+			"total":     len(docs),
+			"truncated": truncated,
+		})
+
 	case "search_knowledge_base":
 		var args struct {
 			Query   string            `json:"query"`
@@ -228,15 +349,8 @@ func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs stri
 		if topK < 1 || topK > 10 {
 			topK = 5
 		}
-		if args.Filters == nil {
-			args.Filters = make(map[string]string, len(filters))
-		}
-		for key, value := range filters {
-			if strings.TrimSpace(value) != "" {
-				args.Filters[key] = value
-			}
-		}
-		hits, _, err := h.searchRetrieval(ctx, requestID, strings.TrimSpace(args.Query), args.Filters, topK)
+		scoped := mergeScopedFilters(args.Filters, filters)
+		hits, _, err := h.searchRetrieval(ctx, requestID, strings.TrimSpace(args.Query), scoped, topK)
 		if err != nil {
 			return mustJSON(map[string]string{"error": err.Error()})
 		}
@@ -259,35 +373,50 @@ func (h *Handler) executeTool(ctx context.Context, requestID, name, rawArgs stri
 		return mustJSON(map[string]any{"hits": compact})
 
 	case "read_page":
-		var args readRequest
+		var args toolReadArgs
 		if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || strings.TrimSpace(args.DocumentID) == "" || args.Page < 1 {
 			return mustJSON(map[string]string{"error": "invalid read_page arguments: document_id and page >= 1 required"})
 		}
+		if args.EndPage != nil && *args.EndPage < args.Page {
+			return mustJSON(map[string]string{"error": "invalid read_page arguments: end_page must be >= page"})
+		}
 		args.DocumentID = strings.TrimSpace(args.DocumentID)
-		if len(filters) > 0 && !pool.hasDocument(args.DocumentID) {
-			for _, value := range filters {
-				if strings.TrimSpace(value) != "" {
-					return mustJSON(map[string]string{"error": "search for this document within the request filters before reading it"})
-				}
+		if !pool.isDocumentAllowed(args.DocumentID, filters) {
+			return mustJSON(map[string]string{"error": "document is not accessible within the request filters; list_documents or search for this document within the request filters before reading it"})
+		}
+		if args.EndPage == nil || *args.EndPage <= args.Page {
+			pageResp, err := h.readRetrievalPage(ctx, requestID, readRequest{
+				DocumentID: args.DocumentID,
+				Page:       args.Page,
+				LineStart:  args.LineStart,
+				LineEnd:    args.LineEnd,
+			})
+			if err != nil {
+				return mustJSON(map[string]string{"error": err.Error()})
 			}
+			evidenceID := pool.addRead(pageResp)
+			return mustJSON(readPagePayload(evidenceID, pageResp))
 		}
-		pageResp, err := h.readRetrievalPage(ctx, requestID, args)
-		if err != nil {
-			return mustJSON(map[string]string{"error": err.Error()})
+
+		lastPage := min(*args.EndPage, args.Page+4)
+		pagesOut := make([]map[string]any, 0, lastPage-args.Page+1)
+		for p := args.Page; p <= lastPage; p++ {
+			pageResp, err := h.readRetrievalPage(ctx, requestID, readRequest{
+				DocumentID: args.DocumentID,
+				Page:       p,
+			})
+			if err != nil {
+				if p == args.Page {
+					return mustJSON(map[string]string{"error": err.Error()})
+				}
+				break
+			}
+			evidenceID := pool.addRead(pageResp)
+			pagesOut = append(pagesOut, readPagePayload(evidenceID, pageResp))
 		}
-		evidenceID := pool.addRead(pageResp)
 		return mustJSON(map[string]any{
-			"evidence_id":      evidenceID,
-			"document_id":      pageResp.DocumentID,
-			"page":             pageResp.Page,
-			"line_start":       pageResp.LineStart,
-			"line_end":         pageResp.LineEnd,
-			"total_lines":      pageResp.TotalLines,
-			"title":            pageResp.Title,
-			"category":         pageResp.Category,
-			"visibility":       pageResp.Visibility,
-			"lifecycle_status": pageResp.LifecycleStatus,
-			"text":             pageResp.Text,
+			"document_id": args.DocumentID,
+			"pages":       pagesOut,
 		})
 
 	case "calc":
@@ -328,8 +457,9 @@ func evalExpression(expr string) (float64, error) {
 }
 
 type calculation struct {
-	value    float64
-	operands []float64
+	value       float64
+	operands    []float64
+	operandRaws []string
 }
 
 func evaluateCalculation(expr string) (calculation, error) {
@@ -345,13 +475,14 @@ func evaluateCalculation(expr string) (calculation, error) {
 	if math.IsNaN(val) || math.IsInf(val, 0) {
 		return calculation{}, errors.New("arithmetic result is not finite")
 	}
-	return calculation{value: val, operands: p.operands}, nil
+	return calculation{value: val, operands: p.operands, operandRaws: p.operandRaws}, nil
 }
 
 type exprParser struct {
-	src      string
-	pos      int
-	operands []float64
+	src         string
+	pos         int
+	operands    []float64
+	operandRaws []string
 }
 
 func (p *exprParser) skipSpace() {
@@ -388,7 +519,7 @@ func (p *exprParser) parseExpr() (float64, error) {
 }
 
 func (p *exprParser) parseTerm() (float64, error) {
-	left, err := p.parseFactor()
+	left, err := p.parseFactor(false)
 	if err != nil {
 		return 0, err
 	}
@@ -402,7 +533,7 @@ func (p *exprParser) parseTerm() (float64, error) {
 			return left, nil
 		}
 		p.pos++
-		right, err := p.parseFactor()
+		right, err := p.parseFactor(true)
 		if err != nil {
 			return 0, err
 		}
@@ -417,7 +548,16 @@ func (p *exprParser) parseTerm() (float64, error) {
 	}
 }
 
-func (p *exprParser) parseFactor() (float64, error) {
+func isUnitScaleConstant(val float64) bool {
+	for _, scale := range []float64{10, 100, 1000, 10000, 100000, 1000000, 100000000} {
+		if nearlyEqual(val, scale) || nearlyEqual(val, 1.0/scale) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *exprParser) parseFactor(afterMulDiv bool) (float64, error) {
 	p.skipSpace()
 	if p.pos >= len(p.src) {
 		return 0, errors.New("unexpected end of expression")
@@ -425,10 +565,10 @@ func (p *exprParser) parseFactor() (float64, error) {
 	switch p.src[p.pos] {
 	case '+':
 		p.pos++
-		return p.parseFactor()
+		return p.parseFactor(false)
 	case '-':
 		p.pos++
-		val, err := p.parseFactor()
+		val, err := p.parseFactor(false)
 		return -val, err
 	case '(':
 		p.pos++
@@ -470,13 +610,17 @@ func (p *exprParser) parseFactor() (float64, error) {
 		return 0, fmt.Errorf("invalid number %q: %w", p.src[start:p.pos], err)
 	}
 	p.skipSpace()
+	isPct := false
 	if p.pos < len(p.src) && p.src[p.pos] == '%' {
 		p.pos++
 		val /= 100
+		isPct = true
 	}
-	// A final multiplication by 100 scales a ratio into a percentage.
-	if val != 100 || p.pos != len(p.src) || !strings.HasSuffix(strings.TrimSpace(p.src[:start]), "*") {
+	// Power-of-10 scale multipliers/divisors (e.g. * 100 for %, / 100000 or * 0.00001 for 千元->亿元)
+	// convert units rather than introducing external factual quantities.
+	if isPct || !afterMulDiv || !isUnitScaleConstant(val) {
 		p.operands = append(p.operands, val)
+		p.operandRaws = append(p.operandRaws, clean)
 	}
 	return val, nil
 }

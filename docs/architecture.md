@@ -10,7 +10,7 @@ WeKnora 将文档、分块和检索配置组织在知识库资源下，上传与
 |---|---|
 | 文档上传和处理怎么组织 | 上传接口、后台处理和原文预览在 `internal/ingest/` 各有入口，数据库访问集中于 `internal/store/`。 |
 | 资料范围怎么管理 | 文档归属一个知识库。服务端从令牌解析知识库和写权限，并统一约束检索、Agent 工具、读页和原文访问。 |
-| 用户怎样确认文档可问 | 当前 `ready` 表示原文和分块入库完成。下一步用现有 PostgreSQL 任务表支撑重启恢复，并为检索快照是否已包含该文档提供可观察状态。 |
+| 用户怎样确认文档可问 | 列表与详情同时返回 `status` 和 `index_status`。只有 `ready` 且 `visible` 表示当前版本已进入检索快照。 |
 | 第一个用户界面放什么 | 围绕资料列表、上传进度、带引用问答和原文核对组织界面。原文件和页行预览已有独立路由。 |
 
 ## 运行模式
@@ -29,7 +29,7 @@ WeKnora 将文档、分块和检索配置组织在知识库资源下，上传与
 | 组件 | 实现 | 职责 |
 |---|---|---|
 | Gateway | [Go 入口](../services/gateway/cmd/gateway/main.go) | 转发 `/documents`、`/search`、`/ask`，传递请求 ID |
-| Ingest | [上传接口](../internal/ingest/handler.go) · [后台处理](../internal/ingest/worker.go) · [原文预览](../internal/ingest/source.go) | 上传、重复检查、解析、入库、检索热重载与原文查证 |
+| Ingest | [上传接口](../internal/ingest/handler.go) · [后台处理](../internal/ingest/worker.go) · [原文预览](../internal/ingest/source.go) | 上传、重复检查、任务恢复、解析、入库与原文查证 |
 | Parser | [Python API](../workers/parser/app.py) | 抽取 PDF、Markdown、文本的页内容与行锚，生成页内分块 |
 | Retrieval | [Python API](../workers/retrieval/app.py) | 加载语料及分块，提供 `/search`、`/read` 和 `/reload` |
 | Embedding | [Python API](../workers/embedding/api.py) | 提供本地 `multilingual-e5-small` 的 `/v1/embeddings` |
@@ -51,14 +51,14 @@ POST /documents → Gateway → Ingest → Parser
                              ↓
                  PostgreSQL 保存文档、页、分块
                              ↓
-                     Retrieval /reload
+                  Retrieval 批量读取待发布版本
                              ↓
                补向量 → 更新检索快照
 ```
 
-Ingest 将状态写入 `ingest_jobs` 和 `documents`。Parser 按文档类型选择按页行切分或按章节条款切分，并保留分块原文、页内行区间、字符位置和可用的 PDF 边界框。稳定的 `chunk_id` 连接词法候选、向量和证据锚。用于索引的 `index_text` 可以补入章节路径。
+Ingest 在同一事务写入 `ingest_jobs` 和 `documents`，内存信号只用于唤醒。后台任务用 `FOR UPDATE SKIP LOCKED` 领取工作，处理期间不持有领取事务。进程重启后重新解析排队任务和租约过期的中间状态任务。写入受当前任务 ID、尝试序号、知识库和文件摘要约束，避免旧任务覆盖新版本。Parser 按文档类型选择按页行切分或按章节条款切分，并保留分块原文、页内行区间、字符位置和可用的 PDF 边界框。稳定的 `chunk_id` 连接词法候选、向量和证据锚。用于索引的 `index_text` 可以补入章节路径。
 
-在线语义模式使用 PostgreSQL 已保存的分块。热重载期间按模型标识和内容摘要补齐缺失或变更的向量，再切换检索快照。文档入库的 `ready` 是原文和分块入库状态，检索可见性取决于随后热重载的结果。 [入库完成流程](../internal/ingest/worker.go) · [向量回填](../workers/retrieval/pg_vector.py)
+在线语义模式使用 PostgreSQL 已保存的分块。热重载期间按模型标识和内容摘要补齐缺失或变更的向量，再切换检索快照。[快照发布器](../workers/retrieval/publication.py)合并待处理版本，检查文档分块，切换成功后按任务 ID 和文档更新时间确认可见性。构建失败时保留旧快照并自动重试。 [入库完成流程](../internal/ingest/worker.go) · [向量回填](../workers/retrieval/pg_vector.py)
 
 ## 检索与问答
 

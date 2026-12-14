@@ -12,8 +12,14 @@
       {
         "document_id": "pol-travel-2026",
         "page": 1,
-        "line_start": 4,
-        "line_end": 9
+        "line_start": 6,
+        "line_end": 6
+      },
+      {
+        "document_id": "pol-travel-2026",
+        "page": 1,
+        "line_start": 7,
+        "line_end": 7
       }
     ],
     "hard_negatives": [
@@ -25,8 +31,24 @@
       }
     ],
     "expected": {
-      "value": "700",
-      "unit": "元"
+      "facts": [
+        {
+          "name": "一线住宿",
+          "value": "700",
+          "unit": "元",
+          "subject": "一线城市",
+          "column": "住宿",
+          "evidence_index": 0
+        },
+        {
+          "name": "二线住宿",
+          "value": "520",
+          "unit": "元",
+          "subject": "二线城市",
+          "column": "住宿",
+          "evidence_index": 1
+        }
+      ]
     },
     "split": "dev"
   },
@@ -48,8 +70,15 @@
       }
     ],
     "expected": {
-      "value": "850",
-      "unit": "元"
+      "facts": [
+        {
+          "name": "旺季住宿",
+          "value": "850",
+          "unit": "元",
+          "subject": "特殊旺季城市",
+          "column": "住宿"
+        }
+      ]
     },
     "split": "holdout"
   },
@@ -71,8 +100,23 @@
       }
     ],
     "expected": {
-      "value": "财务负责人",
-      "unit": ""
+      "facts": [
+        {
+          "name": "财务审批",
+          "value": "财务负责人",
+          "unit": ""
+        },
+        {
+          "name": "分管审批",
+          "value": "分管副总裁",
+          "unit": ""
+        },
+        {
+          "name": "审批方式",
+          "value": "共同书面审批",
+          "unit": ""
+        }
+      ]
     },
     "split": "dev"
   },
@@ -125,8 +169,15 @@
       }
     ],
     "expected": {
-      "value": "380",
-      "unit": "元"
+      "facts": [
+        {
+          "name": "三线住宿",
+          "value": "380",
+          "unit": "元",
+          "subject": "三线",
+          "column": "住宿"
+        }
+      ]
     },
     "split": "dev"
   },
@@ -147,8 +198,18 @@
       }
     ],
     "expected": {
-      "value": "3000",
-      "unit": "万元"
+      "facts": [
+        {
+          "name": "金额门槛",
+          "value": "3000",
+          "unit": "万元"
+        },
+        {
+          "name": "比例门槛",
+          "value": "5",
+          "unit": "%"
+        }
+      ]
     },
     "split": "dev"
   },
@@ -169,8 +230,18 @@
       }
     ],
     "expected": {
-      "value": "年度预计额度",
-      "unit": ""
+      "facts": [
+        {
+          "name": "审议要求",
+          "value": "股东大会审议通过",
+          "unit": ""
+        },
+        {
+          "name": "额度限制",
+          "value": "年度预计额度以内",
+          "unit": ""
+        }
+      ]
     },
     "split": "holdout"
   },
@@ -200,8 +271,15 @@
       }
     ],
     "expected": {
-      "value": "150000",
-      "unit": "千元"
+      "facts": [
+        {
+          "name": "2025 年营业收入",
+          "value": "150000",
+          "unit": "千元",
+          "subject": "营业收入",
+          "period": "2025"
+        }
+      ]
     },
     "split": "dev"
   },
@@ -219,12 +297,39 @@
         "document_id": "disc-annual-2025",
         "page": 1,
         "line_start": 3,
+        "line_end": 3
+      },
+      {
+        "document_id": "disc-annual-2025",
+        "page": 1,
+        "line_start": 4,
         "line_end": 4
       }
     ],
     "expected": {
-      "value": "25",
-      "unit": "%"
+      "facts": [
+        {
+          "name": "营业收入同比",
+          "value": "25",
+          "unit": "%",
+          "calculation": {
+            "operation": "growth_pct",
+            "operands": [
+              {
+                "value": "150000",
+                "unit": "千元",
+                "evidence_index": 0
+              },
+              {
+                "value": "120000",
+                "unit": "千元",
+                "evidence_index": 1
+              }
+            ]
+          },
+          "subject": "增长"
+        }
+      ]
     },
     "split": "holdout"
   },
@@ -254,8 +359,14 @@
       }
     ],
     "expected": {
-      "value": "15%",
-      "unit": ""
+      "facts": [
+        {
+          "name": "研发费用占比",
+          "value": "15",
+          "unit": "%",
+          "subject": "研发费用"
+        }
+      ]
     },
     "split": "dev"
   },
@@ -282,8 +393,28 @@
       }
     ],
     "expected": {
-      "value": "3000",
-      "unit": "千元"
+      "facts": [
+        {
+          "name": "董事会比例门槛",
+          "value": "3000",
+          "unit": "千元",
+          "calculation": {
+            "operation": "percentage",
+            "operands": [
+              {
+                "value": "600000",
+                "unit": "千元",
+                "evidence_index": 0
+              },
+              {
+                "value": "0.5",
+                "unit": "%",
+                "evidence_index": 1
+              }
+            ]
+          }
+        }
+      ]
     },
     "split": "holdout"
   },
@@ -381,8 +512,29 @@
       }
     ],
     "expected": {
-      "value": "200",
-      "unit": "元"
+      "facts": [
+        {
+          "name": "一线住宿增量",
+          "value": "200",
+          "unit": "元",
+          "calculation": {
+            "operation": "difference",
+            "operands": [
+              {
+                "value": "700",
+                "unit": "元",
+                "evidence_index": 0
+              },
+              {
+                "value": "500",
+                "unit": "元",
+                "evidence_index": 1
+              }
+            ]
+          },
+          "subject": "提高"
+        }
+      ]
     },
     "split": "holdout"
   }

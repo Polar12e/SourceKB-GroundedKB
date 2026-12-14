@@ -22,21 +22,25 @@ var ErrDocumentIDUnavailable = errors.New("document ID is unavailable")
 
 // Document mirrors contracts/schemas/document.schema.json plus enterprise governance fields.
 type Document struct {
-	DocumentID      string `json:"document_id"`
-	KnowledgeBaseID string `json:"knowledge_base_id,omitempty"`
-	Source          string `json:"source"`
-	Title           string `json:"title"`
-	Company         string `json:"company,omitempty"`
-	Year            int    `json:"year,omitempty"`
-	DocType         string `json:"doc_type,omitempty"`
-	Category        string `json:"category,omitempty"`
-	Visibility      string `json:"visibility,omitempty"`
-	LifecycleStatus string `json:"lifecycle_status,omitempty"`
-	EffectiveDate   string `json:"effective_date,omitempty"`
-	SourceURL       string `json:"source_url,omitempty"`
-	SHA256          string `json:"sha256"`
-	PageCount       int    `json:"page_count"`
-	Status          string `json:"status"`
+	DocumentID      string     `json:"document_id"`
+	KnowledgeBaseID string     `json:"knowledge_base_id,omitempty"`
+	Source          string     `json:"source"`
+	Title           string     `json:"title"`
+	Company         string     `json:"company,omitempty"`
+	Year            int        `json:"year,omitempty"`
+	DocType         string     `json:"doc_type,omitempty"`
+	Category        string     `json:"category,omitempty"`
+	Visibility      string     `json:"visibility,omitempty"`
+	LifecycleStatus string     `json:"lifecycle_status,omitempty"`
+	EffectiveDate   string     `json:"effective_date,omitempty"`
+	SourceURL       string     `json:"source_url,omitempty"`
+	SHA256          string     `json:"sha256"`
+	PageCount       int        `json:"page_count"`
+	Status          string     `json:"status"`
+	IndexStatus     string     `json:"index_status"`
+	IndexAttempts   int        `json:"index_attempts,omitempty"`
+	IndexError      string     `json:"index_error,omitempty"`
+	IndexedAt       *time.Time `json:"indexed_at,omitempty"`
 }
 
 // SourceAnchor maps a canonical 1-based page line back to character offsets and normalized PDF bbox.
@@ -148,7 +152,7 @@ func scanDocument(scanner interface{ Scan(dest ...any) error }, extra ...any) (D
 		&doc.SourceURL,
 		&doc.SHA256,
 		&doc.PageCount,
-		&doc.Status,
+		&doc.Status, &doc.IndexStatus, &doc.IndexAttempts, &doc.IndexError, &doc.IndexedAt,
 	}
 	err := scanner.Scan(append(dest, extra...)...)
 	return doc, err
@@ -157,7 +161,7 @@ func scanDocument(scanner interface{ Scan(dest ...any) error }, extra ...any) (D
 const documentSelectCols = `
 	document_id, knowledge_base_id, source, title, company, year, doc_type,
 	category, visibility, lifecycle_status, effective_date,
-	source_url, sha256, page_count, status`
+	source_url, sha256, page_count, status, index_status, index_attempts, index_error, indexed_at`
 
 func (s *Store) FindDocumentBySHA256(ctx context.Context, sha256 string) (*Document, bool, error) {
 	row := s.db.QueryRowContext(
@@ -254,7 +258,7 @@ func (s *Store) ListDocuments(ctx context.Context) ([]Document, error) {
 	return docs, rows.Err()
 }
 
-func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFile, jobID string) error {
+func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFile, jobID, requestID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -266,8 +270,8 @@ func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFi
 		`INSERT INTO documents (
 			document_id, source, title, company, year, doc_type,
 			category, visibility, lifecycle_status, effective_date,
-			source_file, source_url, sha256, page_count, status, knowledge_base_id
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			source_file, source_url, sha256, page_count, status, knowledge_base_id, current_job_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		ON CONFLICT (document_id) DO UPDATE SET
 			source = EXCLUDED.source,
 			title = EXCLUDED.title,
@@ -283,12 +287,14 @@ func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFi
 			sha256 = EXCLUDED.sha256,
 			page_count = EXCLUDED.page_count,
 			status = EXCLUDED.status,
+			current_job_id = EXCLUDED.current_job_id,
+			index_status = 'pending', index_error = '', index_attempts = 0, indexed_at = NULL,
 			error_message = '',
 			updated_at = now()
 		WHERE documents.knowledge_base_id = EXCLUDED.knowledge_base_id`,
 		doc.DocumentID, doc.Source, doc.Title, doc.Company, doc.Year, doc.DocType,
 		doc.Category, doc.Visibility, doc.LifecycleStatus, doc.EffectiveDate,
-		sourceFile, doc.SourceURL, doc.SHA256, doc.PageCount, doc.Status, kbscope.FromContext(ctx).KnowledgeBaseID,
+		sourceFile, doc.SourceURL, doc.SHA256, doc.PageCount, doc.Status, kbscope.FromContext(ctx).KnowledgeBaseID, jobID,
 	)
 	if err != nil {
 		return err
@@ -301,10 +307,16 @@ func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFi
 		return ErrDocumentIDUnavailable
 	}
 
+	// Retire earlier unfinished attempts when the same ID is replaced.
+	if _, err := tx.ExecContext(ctx, `UPDATE ingest_jobs SET status='superseded',
+		lease_until=NULL, updated_at=now() WHERE document_id=$1
+		AND status IN ('queued','parsing','indexing')`, doc.DocumentID); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(
 		ctx,
-		`INSERT INTO ingest_jobs (job_id, document_id, sha256, status) VALUES ($1, $2, $3, $4)`,
-		jobID, doc.DocumentID, doc.SHA256, doc.Status,
+		`INSERT INTO ingest_jobs (job_id, document_id, sha256, status, request_id) VALUES ($1, $2, $3, $4, $5)`,
+		jobID, doc.DocumentID, doc.SHA256, doc.Status, requestID,
 	)
 	if err != nil {
 		return err
@@ -312,14 +324,63 @@ func (s *Store) CreateQueuedDocument(ctx context.Context, doc Document, sourceFi
 	return tx.Commit()
 }
 
-func (s *Store) UpdateJobStatus(ctx context.Context, jobID, documentID, status, errMsg string) error {
+// IngestJob identifies both an upload and the worker attempt that owns it.
+type IngestJob struct {
+	JobID, FilePath, RequestID string
+	Document                   Document
+	Attempt                    int
+}
+
+// ClaimIngestJob is an internal worker operation. Scope comes from the persisted
+// document, never from a client or a stored bearer token.
+func (s *Store) ClaimIngestJob(ctx context.Context, lease time.Duration) (*IngestJob, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var j IngestJob
+	err = tx.QueryRowContext(ctx, `
+        SELECT j.job_id, j.request_id, j.attempt + 1, d.document_id, d.knowledge_base_id,
+               d.source_file, d.sha256, d.category, d.doc_type
+        FROM ingest_jobs j JOIN documents d ON d.current_job_id = j.job_id
+            AND j.document_id = d.document_id AND j.sha256 = d.sha256
+        WHERE j.status IN ('queued','parsing','indexing')
+          AND d.status IN ('queued','parsing','indexing')
+          AND (j.lease_until IS NULL OR j.lease_until <= now())
+        ORDER BY j.created_at, j.job_id LIMIT 1 FOR UPDATE OF d,j SKIP LOCKED`).
+		Scan(&j.JobID, &j.RequestID, &j.Attempt, &j.Document.DocumentID, &j.Document.KnowledgeBaseID,
+			&j.FilePath, &j.Document.SHA256, &j.Document.Category, &j.Document.DocType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE ingest_jobs SET status='parsing',attempt=$2,
+        lease_until=now()+$3 * interval '1 millisecond',updated_at=now() WHERE job_id=$1`,
+		j.JobID, j.Attempt, lease.Milliseconds()); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE documents SET status='parsing',updated_at=now()
+        WHERE document_id=$1`, j.Document.DocumentID); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
+func (s *Store) UpdateJobStatus(ctx context.Context, job IngestJob, status, errMsg string) error {
+	jobID, documentID := job.JobID, job.Document.DocumentID
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := lockJobDocument(ctx, tx, jobID, documentID); err != nil {
+	if err := lockJobDocument(ctx, tx, job); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(
@@ -331,7 +392,7 @@ func (s *Store) UpdateJobStatus(ctx context.Context, jobID, documentID, status, 
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE ingest_jobs SET status = $2, error_message = $3, updated_at = now() WHERE job_id = $1`,
+		`UPDATE ingest_jobs SET status = $2, lease_until = CASE WHEN $2 = 'failed' THEN NULL ELSE lease_until END, error_message = $3, updated_at = now() WHERE job_id = $1`,
 		jobID, status, errMsg,
 	); err != nil {
 		return err
@@ -339,14 +400,15 @@ func (s *Store) UpdateJobStatus(ctx context.Context, jobID, documentID, status, 
 	return tx.Commit()
 }
 
-func (s *Store) CompleteIngest(ctx context.Context, jobID, documentID string, pages []PageRecord, chunks []ChunkRecord) error {
+func (s *Store) CompleteIngest(ctx context.Context, job IngestJob, pages []PageRecord, chunks []ChunkRecord) error {
+	jobID, documentID := job.JobID, job.Document.DocumentID
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := lockJobDocument(ctx, tx, jobID, documentID); err != nil {
+	if err := lockJobDocument(ctx, tx, job); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM document_chunks WHERE document_id = $1`, documentID); err != nil {
@@ -394,14 +456,14 @@ func (s *Store) CompleteIngest(ctx context.Context, jobID, documentID string, pa
 
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE documents SET page_count = $2, status = 'ready', error_message = '', updated_at = now() WHERE document_id = $1`,
+		`UPDATE documents SET page_count = $2, status = 'ready', index_status = 'pending', error_message = '', updated_at = now() WHERE document_id = $1`,
 		documentID, len(pages),
 	); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE ingest_jobs SET status = 'ready', error_message = '', updated_at = now() WHERE job_id = $1`,
+		`UPDATE ingest_jobs SET status = 'ready', lease_until = NULL, error_message = '', updated_at = now() WHERE job_id = $1`,
 		jobID,
 	); err != nil {
 		return err
@@ -409,13 +471,15 @@ func (s *Store) CompleteIngest(ctx context.Context, jobID, documentID string, pa
 	return tx.Commit()
 }
 
-func lockJobDocument(ctx context.Context, tx *sql.Tx, jobID, documentID string) error {
+func lockJobDocument(ctx context.Context, tx *sql.Tx, job IngestJob) error {
 	var document string
 	return tx.QueryRowContext(ctx, `
 		SELECT d.document_id FROM documents d
 		JOIN ingest_jobs j ON j.document_id = d.document_id
 		WHERE j.job_id = $1 AND d.document_id = $2 AND d.knowledge_base_id = $3
-		FOR UPDATE OF d`, jobID, documentID, kbscope.FromContext(ctx).KnowledgeBaseID).Scan(&document)
+		  AND d.current_job_id = j.job_id AND j.sha256 = d.sha256 AND j.attempt = $4
+		  AND j.status IN ('parsing', 'indexing') AND d.status = j.status
+		FOR UPDATE OF d,j`, job.JobID, job.Document.DocumentID, kbscope.FromContext(ctx).KnowledgeBaseID, job.Attempt).Scan(&document)
 }
 
 func (s *Store) RecordAgentTrace(ctx context.Context, trace AgentTrace) error {

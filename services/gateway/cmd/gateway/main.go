@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 
+	"grounded-kb.local/internal/gatewayui"
 	"grounded-kb.local/internal/platform/config"
 	"grounded-kb.local/internal/platform/kbscope"
 	"grounded-kb.local/internal/platform/proxy"
@@ -34,6 +35,7 @@ func main() {
 		if err != nil {
 			return err
 		}
+		mux.Handle("GET /{$}", gatewayui.Handler())
 		mux.Handle("/documents", proxy.WithRequestID(policy.Protect(ingestProxy)))
 		mux.Handle("/documents/", proxy.WithRequestID(policy.Protect(ingestProxy)))
 		mux.Handle("/search", proxy.WithRequestID(policy.Protect(retrievalProxy)))

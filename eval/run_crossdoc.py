@@ -75,6 +75,12 @@ def run_channel(name, pages, documents, config, cases, top_k, *, dsn=""):
         latency_ms = (time.perf_counter() - started) * 1000
         if any(not matches_filters(hit.document_id, documents, filters) for hit in hits):
             filter_ok = False
+        if case.get("type") == "negative":
+            per_case.append({
+                "case_id": case["case_id"], "negative": True, "latency_ms": round(latency_ms, 2),
+                "hit_channels": [hit.channels for hit in hits[:top_k]],
+            })
+            continue
         metric = evaluate_case(hits, case, top_k)
         groups[f"company:{filters.get('company', 'all')}"].append(metric)
         groups[f"split:{case['split']}"].append(metric)
@@ -140,13 +146,19 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         row["overall"] = channel_overall(row)
 
-    companies = sorted({(case.get("filters") or {}).get("company", "all") for case in cases})
-    splits = sorted({case["split"] for case in cases})
+    retrieval_cases = [case for case in cases if case.get("type") != "negative"]
+    negative_count = len(cases) - len(retrieval_cases)
+    companies = sorted({(case.get("filters") or {}).get("company", "all") for case in retrieval_cases})
+    splits = sorted({case["split"] for case in retrieval_cases})
     fp = fingerprint(args.corpus, args.cases)
+    case_desc = (
+        f"{len(cases)} ({len(retrieval_cases)} retrieval + {negative_count} negative)"
+        if negative_count else f"{len(cases)}"
+    )
     lines = [
         "# Cross-document retrieval A/B",
         "",
-        f"- cases: `{args.cases.name}` ({len(cases)})",
+        f"- cases: `{args.cases.name}` ({case_desc})",
         f"- corpus: `{args.corpus}`",
         f"- pages: {len(pages)}",
         f"- top_k: {args.top_k}",

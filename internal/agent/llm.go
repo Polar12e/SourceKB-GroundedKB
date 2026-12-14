@@ -92,6 +92,7 @@ var (
 		'六': '6', '七': '7', '八': '8', '九': '9',
 	}
 	chineseYearPattern = regexp.MustCompile(`[〇零○一二三四五六七八九]{4}`)
+	chineseDatePattern = regexp.MustCompile(`([〇零○一二三四五六七八九十]{1,3})(月|日|號|号)`)
 )
 
 func foldChineseYears(text string) string {
@@ -102,6 +103,71 @@ func foldChineseYears(text string) string {
 			folded.WriteByte(chineseDigitByRune[r])
 		}
 		return folded.String()
+	})
+}
+
+func parseChineseSmallInt(run string) (int, bool) {
+	runes := []rune(run)
+	if len(runes) == 0 || len(runes) > 3 {
+		return 0, false
+	}
+	digit := func(r rune) (int, bool) {
+		b, ok := chineseDigitByRune[r]
+		if !ok {
+			return 0, false
+		}
+		return int(b - '0'), true
+	}
+	tenIdx := -1
+	for i, r := range runes {
+		if r == '十' {
+			tenIdx = i
+			break
+		}
+	}
+	if tenIdx == -1 {
+		if len(runes) == 1 {
+			return digit(runes[0])
+		}
+		return 0, false
+	}
+	tens := 1
+	if tenIdx == 1 {
+		d, ok := digit(runes[0])
+		if !ok || d == 0 {
+			return 0, false
+		}
+		tens = d
+	} else if tenIdx > 1 {
+		return 0, false
+	}
+	ones := 0
+	if tenIdx+1 < len(runes) {
+		if tenIdx+2 != len(runes) {
+			return 0, false
+		}
+		d, ok := digit(runes[tenIdx+1])
+		if !ok || d == 0 {
+			return 0, false
+		}
+		ones = d
+	}
+	val := tens*10 + ones
+	if val < 1 || val > 31 {
+		return 0, false
+	}
+	return val, true
+}
+
+func foldChineseDates(text string) string {
+	folded := foldChineseYears(text)
+	return chineseDatePattern.ReplaceAllStringFunc(folded, func(match string) string {
+		runes := []rune(match)
+		val, ok := parseChineseSmallInt(string(runes[:len(runes)-1]))
+		if !ok {
+			return match
+		}
+		return fmt.Sprintf("%d%s", val, string(runes[len(runes)-1]))
 	})
 }
 
@@ -128,15 +194,86 @@ func roundedMatch(rawAnswer string, answerVal, toolVal float64) bool {
 }
 
 // numberSupported accepts numbers grounded verbatim, via ×100/÷100 unit
-// conversion, or computed by deterministic calc tool calls.
+// conversion, financial scale conversions with compatible currencies, or
+// computed by deterministic calc tool calls.
 func numberSupported(answerNumber, citedText string, toolNumbers []float64) bool {
+	return numberSupportedWithUnit(answerNumber, "", citedText, nil, toolNumbers)
+}
+
+func evidenceQuantitiesWithHeaders(items []evidenceItem) []quantity {
+	var all []quantity
+	for _, item := range items {
+		var headerUnit string
+		lines := strings.Split(foldChineseDates(foldTraditional(item.Text)), "\n")
+		for _, raw := range lines {
+			line := strings.TrimSpace(raw)
+			if u := extractHeaderUnit(line); u != "" {
+				headerUnit = u
+			}
+			for _, q := range quantities(line) {
+				if q.label == "" && headerUnit != "" {
+					q.label = headerUnit
+				}
+				all = append(all, q)
+			}
+		}
+	}
+	return all
+}
+
+func isFinancialScaleRatio(ratio float64) bool {
+	for _, target := range []float64{1, 10, 100, 1000, 10000, 100000, 1000000, 100000000} {
+		if nearlyEqual(ratio, target) || nearlyEqual(ratio, 1.0/target) {
+			return true
+		}
+	}
+	return false
+}
+
+func numberSupportedByToolValue(answerNumber, answerUnit string, toolValue float64) bool {
+	answerValue, ok := parseNumber(answerNumber)
+	if !ok {
+		return false
+	}
+	if roundedMatch(answerNumber, answerValue, toolValue) ||
+		roundedMatch(answerNumber, answerValue, math.Abs(toolValue)) ||
+		roundedMatch(answerNumber, answerValue, toolValue*100) ||
+		roundedMatch(answerNumber, answerValue, math.Abs(toolValue)*100) {
+		return true
+	}
+	if answerUnit == "" || toolValue == 0 || answerValue == 0 {
+		return false
+	}
+	ansUnit := measurementUnit(answerUnit)
+	if ansUnit.dimension == "percent" || ansUnit.dimension == "percentage_point" {
+		return roundedMatch(answerNumber, answerValue, math.Abs(toolValue)) ||
+			roundedMatch(answerNumber, answerValue, math.Abs(toolValue)*100)
+	}
+	scales := scaleFactorsForDimension(ansUnit.dimension)
+	if len(scales) == 0 {
+		return false
+	}
+	absTool := math.Abs(toolValue)
+	for _, srcScale := range scales {
+		for _, dstScale := range scales {
+			if srcScale == dstScale {
+				continue
+			}
+			if scaleMatchWithBounds(answerNumber, answerValue, absTool*srcScale/dstScale) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func numberSupportedWithUnit(answerNumber, answerUnit, citedText string, chosen []evidenceItem, toolNumbers []float64) bool {
 	answerValue, ok := parseNumber(answerNumber)
 	if !ok {
 		return false
 	}
 	for _, toolValue := range toolNumbers {
-		if roundedMatch(answerNumber, answerValue, toolValue) ||
-			roundedMatch(answerNumber, answerValue, toolValue*100) {
+		if numberSupportedByToolValue(answerNumber, answerUnit, toolValue) {
 			return true
 		}
 	}
@@ -149,6 +286,25 @@ func numberSupported(answerNumber, citedText string, toolNumbers []float64) bool
 			nearlyEqual(answerValue*100, citedValue) ||
 			nearlyEqual(answerValue, citedValue*100) {
 			return true
+		}
+	}
+	if answerUnit != "" && len(chosen) > 0 {
+		ansUnit := measurementUnit(answerUnit)
+		for _, q := range evidenceQuantitiesWithHeaders(chosen) {
+			if q.label == "" {
+				continue
+			}
+			srcUnit := measurementUnit(q.label)
+			if srcUnit.dimension != ansUnit.dimension || ansUnit.scale == 0 {
+				continue
+			}
+			ratio := srcUnit.scale / ansUnit.scale
+			if !isFinancialScaleRatio(ratio) {
+				continue
+			}
+			if scaleMatchWithBounds(answerNumber, answerValue, math.Abs(q.value)*ratio) {
+				return true
+			}
 		}
 	}
 	return false
@@ -196,6 +352,9 @@ func (h *Handler) callChat(ctx context.Context, requestID string, body chatReque
 }
 
 func formatInitialEvidence(pool *evidencePool) string {
+	if len(pool.order) == 0 {
+		return "(No verified chunks retrieved during initial search. Use list_documents, search_knowledge_base, or read_page to explore accessible documents before answering or declaring insufficient_evidence.)\n"
+	}
 	var builder strings.Builder
 	for _, id := range pool.order {
 		item := pool.byID[id]
@@ -205,24 +364,53 @@ func formatInitialEvidence(pool *evidencePool) string {
 	return builder.String()
 }
 
-func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string, hits []searchHit, filters map[string]string) (answer, llmTrace, error) {
+type agentRunInput struct {
+	question        string
+	hits            []searchHit
+	filters         map[string]string
+	catalog         []documentSummary
+	hasCatalog      bool
+	plan            intakePlan
+	effectiveFilter map[string]string
+	topK            int
+}
+
+func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input agentRunInput) (answer, llmTrace, error) {
 	if h.modelURL == "" {
 		return answer{}, llmTrace{}, errors.New("model gateway URL is empty")
 	}
-	pool := newEvidencePool(hits)
+	pool := newEvidencePool(input.hits, max(input.topK, 10))
+	if input.hasCatalog {
+		pool.setAllowedDocuments(input.catalog)
+	}
 	tools := agentToolSpecs()
 
 	system := "You are a grounded enterprise knowledge-base assistant serving shareholder disclosures and internal policies. " +
 		"Answer only from retrieved or read evidence and calc tool outputs. Do not add facts, numbers, years, or entities absent from cited evidence. " +
-		"Use read_page if a chunk cuts off table headers, units, or policy exception clauses; use calc for arithmetic. " +
-		"When ready to answer, return ONLY a JSON object with keys: answer (string), citations (array of exact evidence/chunk ids), " +
+		"Report exact numbers and units as printed in the cited evidence (or invoke calc for any arithmetic or unit conversion). " +
+		"Use list_documents to inspect available documents/versions, search_knowledge_base to run rewritten or targeted queries, " +
+		"read_page to inspect pages (table of contents, full tables, units, adjacent pages via end_page, or policy exception clauses) of any accessible document, and calc for arithmetic. " +
+		"When ready to answer, return ONLY a JSON object with keys: answer (string), citations (array including EVERY exact chunk_id or read:... evidence_id verbatim whose numbers appear in answer or calc expressions), " +
 		"status (\"ok\", \"insufficient_evidence\", or \"conflicting_evidence\"). Do not include markdown fences."
-	user := "Question:\n" + question + "\n\nInitial Evidence:\n" + formatInitialEvidence(pool) +
-		"\nIf evidence is insufficient, return status=\"insufficient_evidence\" and empty citations."
+
+	var userBuilder strings.Builder
+	userBuilder.WriteString("Question:\n")
+	userBuilder.WriteString(input.question)
+	if planSummary := formatIntakePlan(input.plan, input.effectiveFilter); planSummary != "" {
+		userBuilder.WriteString("\n\nIntake Plan:\n")
+		userBuilder.WriteString(planSummary)
+	}
+	if input.hasCatalog {
+		userBuilder.WriteString("\n\nAccessible Documents:\n")
+		userBuilder.WriteString(formatCatalogSummary(input.catalog, 30))
+	}
+	userBuilder.WriteString("\n\nInitial Evidence:\n")
+	userBuilder.WriteString(formatInitialEvidence(pool))
+	userBuilder.WriteString("\nOnly return status=\"insufficient_evidence\" with empty citations after verifying via search or document exploration that no supporting evidence exists.")
 
 	messages := []chatMessage{
 		{Role: "system", Content: system},
-		{Role: "user", Content: user},
+		{Role: "user", Content: userBuilder.String()},
 	}
 
 	maxSteps := h.maxSteps
@@ -234,13 +422,27 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 	var rawContent string
 	for step := 1; step <= maxSteps; step++ {
 		trace.Steps = step
+		isFinalStep := step == maxSteps
+		reqTools := tools
+		toolChoice := "auto"
+		stepMessages := messages
+		if isFinalStep {
+			reqTools = nil
+			toolChoice = ""
+			if step > 1 {
+				stepMessages = append(append([]chatMessage(nil), messages...), chatMessage{
+					Role:    "user",
+					Content: "Final step reached. Tool calls are disabled for this turn. Return ONLY the final JSON object (or status=\"insufficient_evidence\") from the evidence and calc tool outputs already gathered.",
+				})
+			}
+		}
 		req := chatRequest{
-			Model:       "deepseek-chat",
-			Messages:    messages,
-			Tools:       tools,
-			ToolChoice:  "auto",
+			Model:       h.modelName(),
+			Messages:    stepMessages,
+			Tools:       reqTools,
+			ToolChoice:  toolChoice,
 			Temperature: 0,
-			MaxTokens:   1024,
+			MaxTokens:   h.answerMaxTokens(),
 		}
 		chat, err := h.callChat(ctx, requestID, req)
 		if err != nil {
@@ -251,7 +453,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 
 		msg := chat.Choices[0].Message
 		if len(msg.ToolCalls) > 0 {
-			if step == maxSteps {
+			if isFinalStep {
 				return answer{}, trace, errors.New("agent exceeded max tool steps")
 			}
 			messages = append(messages, chatMessage{
@@ -260,7 +462,7 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 				ToolCalls: msg.ToolCalls,
 			})
 			for _, tc := range msg.ToolCalls {
-				result := h.executeTool(ctx, requestID, tc.Function.Name, tc.Function.Arguments, pool, filters)
+				result := h.executeTool(ctx, requestID, tc.Function.Name, tc.Function.Arguments, pool, input.filters)
 				messages = append(messages, chatMessage{
 					Role:       "tool",
 					ToolCallID: tc.ID,
@@ -274,12 +476,9 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 	}
 	trace.Tools = append([]string(nil), pool.toolsUsed...)
 
-	raw := strings.TrimSpace(rawContent)
-	raw = strings.TrimPrefix(raw, "```json")
-	raw = strings.TrimPrefix(raw, "```")
-	raw = strings.TrimSuffix(raw, "```")
+	raw := stripJSONFences(rawContent)
 	var parsed llmAnswer
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &parsed); err != nil {
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return answer{}, trace, err
 	}
 	if parsed.Status == "insufficient_evidence" {
@@ -307,37 +506,78 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID, question string,
 			continue
 		}
 		item, ok := pool.byID[id]
+		if !ok && !strings.HasPrefix(id, "read:") {
+			if candidate, found := pool.byID["read:"+id]; found {
+				item, ok = candidate, true
+			}
+		}
 		if !ok {
 			return answer{}, trace, fmt.Errorf("model cited unknown chunk: %s", id)
 		}
 		seen[id] = true
+		seen[item.ID] = true
 		chosen = append(chosen, item)
 	}
 	if parsed.Status == "ok" && len(chosen) == 0 {
 		return answer{}, trace, errors.New("model returned no known citations")
 	}
 
-	if missingRequestedSubjects(question, chosen) {
+	if missingRequestedSubjects(input.question, chosen) {
 		return answer{}, trace, errors.New("missing cited evidence for one or more requested subjects")
 	}
-	financial, typed := financialQuestion(question)
+	resolvedCalcs := resolveGroundedCalculations(pool.calculations, chosen, pool.items())
+	toolNumbers := make([]float64, 0, len(resolvedCalcs))
+	var poolCalcs []resolvedCalc
+	for _, rc := range resolvedCalcs {
+		if len(rc.extra) == 0 {
+			toolNumbers = append(toolNumbers, rc.value)
+		} else {
+			poolCalcs = append(poolCalcs, rc)
+		}
+	}
+
+	financial, typed := financialQuestion(input.question)
 	if typed && parsed.Status == "ok" {
-		if err := validateFinancialAnswer(financial, parsed.Answer, chosen); err != nil {
+		if err := validateFinancialAnswerWithTools(financial, parsed.Answer, chosen, toolNumbers); err != nil {
 			return answer{}, trace, err
 		}
 	} else if len(chosen) > 0 {
+		matches := numberPattern.FindAllStringIndex(parsed.Answer, -1)
+		// Activate pool-backed calc operands only when their computed result is actually used in the answer.
+		for _, rc := range poolCalcs {
+			used := false
+			for _, loc := range matches {
+				number := parsed.Answer[loc[0]:loc[1]]
+				unitLabel := extractUnitLabel(strings.TrimSpace(parsed.Answer[loc[1]:]))
+				if numberSupportedByToolValue(number, unitLabel, rc.value) {
+					used = true
+					break
+				}
+			}
+			if !used {
+				continue
+			}
+			toolNumbers = append(toolNumbers, rc.value)
+			for _, extra := range rc.extra {
+				if !seen[extra.ID] {
+					seen[extra.ID] = true
+					chosen = append(chosen, extra)
+				}
+			}
+		}
+
 		var citedBuilder strings.Builder
 		for _, item := range chosen {
 			citedBuilder.WriteByte('\n')
 			citedBuilder.WriteString(item.Text)
 		}
 		citedText := citedBuilder.String()
-		// Compare against both raw evidence and a year-folded copy so that
-		// "2026年" in the answer is grounded by "二零二六年" in a PDF table header.
-		groundedText := citedText + "\n" + foldChineseYears(citedText)
-		toolNumbers := groundedCalculations(pool.calculations, groundedText)
-		for _, number := range numberPattern.FindAllString(parsed.Answer, -1) {
-			if !numberSupported(number, groundedText, toolNumbers) {
+		// Compare against raw evidence, Traditional->Simplified folding, and Chinese numeral dates.
+		groundedText := citedText + "\n" + foldChineseDates(foldTraditional(citedText))
+		for _, loc := range matches {
+			number := parsed.Answer[loc[0]:loc[1]]
+			unitLabel := extractUnitLabel(strings.TrimSpace(parsed.Answer[loc[1]:]))
+			if !numberSupportedWithUnit(number, unitLabel, groundedText, chosen, toolNumbers) {
 				return answer{}, trace, fmt.Errorf("answer number %q is not present in cited evidence", number)
 			}
 		}

@@ -23,7 +23,7 @@ export PIP_CACHE_DIR
 
 SERVICES := gateway ingest agent model-gateway
 
-.PHONY: help env fmt tidy vet test check build clean run-gateway run-ingest run-agent run-model-gateway run-local test-system \
+.PHONY: help env fmt tidy vet test check build clean run-gateway run-ingest run-agent run-model-gateway run-local test-system test-ingest \
 	py-install py-test contracts test-all check-all compose-config py-run-retrieval eval eval-ab eval-crossdoc eval-ask eval-ask-v2 ci
 
 help:
@@ -38,6 +38,7 @@ help:
 	@echo "    make run-gateway / run-ingest / run-agent / run-model-gateway"
 	@echo "    make run-local  start retrieval + agent + gateway"
 	@echo "    make test-system  test the local stack on fixtures"
+	@echo "    make test-ingest  test crash recovery with disposable pgvector (Docker)"
 	@echo "  Python:"
 	@echo "    make py-install install Python dev dependencies into .venv/"
 	@echo "    make py-test    run retrieval worker tests"
@@ -101,6 +102,9 @@ run-local:
 
 test-system:
 	PYTHON="$(PYTHON)" ./scripts/run_system_tests.sh
+
+test-ingest:
+	PYTHONPATH=. $(PYTHON) tests/e2e/run_ingest_recovery.py
 
 py-install:
 	python3 -m venv $(VENV)

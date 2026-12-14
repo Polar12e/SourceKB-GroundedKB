@@ -225,3 +225,66 @@ def test_readyz_and_reload_swap_active_index() -> None:
     assert reloaded.json()["documents"] == 1
     hits = local.post("/search", json={"query": "新制度"}).json()["hits"]
     assert hits and hits[0]["document_id"] == "doc-2"
+
+
+def test_list_documents_filters_metadata_and_counts_pages() -> None:
+    index = BM25Index.from_pages(
+        [
+            Page("pol-2026", 1, "第一章 总则"),
+            Page("pol-2026", 2, "第二章 住宿标准"),
+            Page("pol-2024", 1, "旧版制度"),
+            Page("fin-2025", 1, "2025 年报"),
+        ],
+        documents={
+            "pol-2026": DocumentMeta(
+                "pol-2026",
+                title="差旅制度 2026 版",
+                company="ENT.SZ",
+                year=2026,
+                doc_type="policy",
+                category="policy",
+                visibility="internal",
+                lifecycle_status="active",
+            ),
+            "pol-2024": DocumentMeta(
+                "pol-2024",
+                title="差旅制度 2024 版",
+                company="ENT.SZ",
+                year=2024,
+                doc_type="policy",
+                category="policy",
+                visibility="internal",
+                lifecycle_status="superseded",
+            ),
+            "fin-2025": DocumentMeta(
+                "fin-2025",
+                title="2025 年度报告",
+                company="ENT.SZ",
+                year=2025,
+                doc_type="annual_report",
+                category="financial_disclosure",
+                visibility="public_shareholder",
+                lifecycle_status="active",
+            ),
+        },
+    )
+    local = TestClient(create_app(index))
+
+    all_docs = local.post("/documents/list", json={})
+    assert all_docs.status_code == 200
+    assert all_docs.headers["Cache-Control"] == "private, no-store"
+    by_id = {doc["document_id"]: doc for doc in all_docs.json()["documents"]}
+    assert list(by_id) == ["fin-2025", "pol-2024", "pol-2026"]
+    assert by_id["pol-2026"]["page_count"] == 2
+    assert by_id["pol-2026"]["lifecycle_status"] == "active"
+
+    filtered = local.post(
+        "/documents/list",
+        json={"filters": {"category": "policy", "lifecycle_status": "active"}},
+    )
+    assert filtered.status_code == 200
+    assert [doc["document_id"] for doc in filtered.json()["documents"]] == ["pol-2026"]
+
+    bad = local.post("/documents/list", json={"filters": {"unknown": "x"}})
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "invalid_request"

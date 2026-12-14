@@ -20,7 +20,8 @@ func main() {
 	retrievalURL := config.EnvOr("RETRIEVAL_URL", "http://127.0.0.1:8081")
 	modelURL := config.EnvOr("MODEL_GATEWAY_URL", "http://127.0.0.1:8084")
 	llmEnabled := config.EnvBool("LLM_ENABLED")
-	maxSteps := config.EnvPositiveInt("AGENT_MAX_STEPS", 5)
+	maxSteps := config.EnvPositiveInt("AGENT_MAX_STEPS", 8)
+	maxTokens := config.EnvPositiveInt("LLM_MAX_TOKENS", 2048)
 	policy, err := kbscope.Load()
 	if err != nil {
 		slog.Error("invalid knowledge base access policy", "error", err)
@@ -32,6 +33,7 @@ func main() {
 		slog.Error("invalid agent configuration", "error", err)
 		os.Exit(1)
 	}
+	handler.WithMaxTokens(maxTokens)
 	if publicBase := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); publicBase != "" {
 		handler.WithPublicBaseURL(publicBase)
 	}

@@ -23,10 +23,7 @@ import (
 	"grounded-kb.local/internal/store"
 )
 
-const (
-	maxUploadBytes   = 32 << 20 // 32 MiB
-	defaultQueueSize = 64
-)
+const maxUploadBytes = 32 << 20 // 32 MiB
 
 var (
 	supportedExtensions = map[string]struct{}{
@@ -46,9 +43,10 @@ type DocumentStore interface {
 	GetDocumentFile(ctx context.Context, documentID string) (*store.Document, string, bool, error)
 	GetDocumentPage(ctx context.Context, documentID string, page int) (*store.PageRecord, bool, error)
 	ListDocuments(ctx context.Context) ([]store.Document, error)
-	CreateQueuedDocument(ctx context.Context, doc store.Document, sourceFile, jobID string) error
-	UpdateJobStatus(ctx context.Context, jobID, documentID, status, errMsg string) error
-	CompleteIngest(ctx context.Context, jobID, documentID string, pages []store.PageRecord, chunks []store.ChunkRecord) error
+	CreateQueuedDocument(ctx context.Context, doc store.Document, sourceFile, jobID, requestID string) error
+	ClaimIngestJob(ctx context.Context, lease time.Duration) (*store.IngestJob, error)
+	UpdateJobStatus(ctx context.Context, job store.IngestJob, status, errMsg string) error
+	CompleteIngest(ctx context.Context, job store.IngestJob, pages []store.PageRecord, chunks []store.ChunkRecord) error
 }
 
 type errorBody struct {
@@ -62,23 +60,18 @@ type errorBody struct {
 type Handler struct {
 	store        DocumentStore
 	parserURL    string
-	retrievalURL string
 	uploadDir    string
 	allowedRoots []string
 	client       *http.Client
-	jobs         chan ingestJob
+	wake         chan struct{}
 }
 
-// NewHandler validates upstream URLs, prepares upload storage, and builds an ingest Handler.
-func NewHandler(docStore DocumentStore, parserURL, retrievalURL, uploadDir string) (*Handler, error) {
+// NewHandler validates the parser URL, prepares upload storage, and builds an ingest Handler.
+func NewHandler(docStore DocumentStore, parserURL, uploadDir string) (*Handler, error) {
 	if docStore == nil {
 		return nil, errors.New("document store must not be nil")
 	}
-	cleanParser, err := validateServiceURL(parserURL, true, "parser")
-	if err != nil {
-		return nil, err
-	}
-	cleanRetrieval, err := validateServiceURL(retrievalURL, false, "retrieval")
+	cleanParser, err := validateParserURL(parserURL)
 	if err != nil {
 		return nil, err
 	}
@@ -89,32 +82,25 @@ func NewHandler(docStore DocumentStore, parserURL, retrievalURL, uploadDir strin
 		return nil, fmt.Errorf("create upload dir: %w", err)
 	}
 	h := &Handler{
-		store:        docStore,
-		parserURL:    cleanParser,
-		retrievalURL: cleanRetrieval,
-		uploadDir:    uploadDir,
+		store:     docStore,
+		parserURL: cleanParser,
+		uploadDir: uploadDir,
 		client: &http.Client{
 			Timeout: 90 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 		},
-		jobs: make(chan ingestJob, defaultQueueSize),
+		wake: make(chan struct{}, 1),
 	}
 	return h.WithAllowedFileRoots(uploadDir), nil
 }
 
-func validateServiceURL(raw string, required bool, label string) (string, error) {
+func validateParserURL(raw string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if trimmed == "" {
-		if required {
-			return "", fmt.Errorf("invalid %s URL: empty", label)
-		}
-		return "", nil
-	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("invalid %s URL: %q", label, raw)
+		return "", fmt.Errorf("invalid parser URL: %q", raw)
 	}
 	return parsed.String(), nil
 }
@@ -322,9 +308,10 @@ func (h *Handler) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 		SHA256:          shaHex,
 		PageCount:       0,
 		Status:          "queued",
+		IndexStatus:     "pending",
 	}
 
-	if err := h.store.CreateQueuedDocument(r.Context(), doc, diskPath, jobID); err != nil {
+	if err := h.store.CreateQueuedDocument(r.Context(), doc, diskPath, jobID, requestID); err != nil {
 		_ = os.Remove(diskPath)
 		if errors.Is(err, store.ErrDocumentIDUnavailable) {
 			writeError(w, http.StatusConflict, "document_id_unavailable", "document ID is unavailable")
@@ -334,21 +321,12 @@ func (h *Handler) handleCreateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job := ingestJob{
-		JobID:     jobID,
-		Access:    access,
-		Document:  doc,
-		FilePath:  diskPath,
-		Filename:  safeFilename,
-		RequestID: requestID,
-	}
+	// Work is durable after commit. A full wake channel already means a scan is pending.
 	select {
-	case h.jobs <- job:
-		writeJSON(w, http.StatusAccepted, doc)
+	case h.wake <- struct{}{}:
 	default:
-		_ = h.store.UpdateJobStatus(r.Context(), jobID, doc.DocumentID, "failed", "ingest queue is full")
-		writeError(w, http.StatusServiceUnavailable, "queue_full", "ingest queue is full")
 	}
+	writeJSON(w, http.StatusAccepted, doc)
 }
 
 func sanitizeFilename(name string) string {

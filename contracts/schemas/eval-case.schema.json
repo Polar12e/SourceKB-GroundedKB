@@ -44,7 +44,96 @@
     "expected": {
       "type": "object",
       "additionalProperties": false,
+      "oneOf": [{"required": ["value"]}, {"required": ["facts"]}],
       "properties": {
+        "facts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "unit": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string",
+                "minLength": 1
+              },
+              "period": {
+                "type": "string",
+                "minLength": 1
+              },
+              "column": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "calculation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "operation",
+                  "operands"
+                ],
+                "properties": {
+                  "operation": {
+                    "enum": [
+                      "difference",
+                      "growth_pct",
+                      "percentage",
+                      "increase",
+                      "margin_pct",
+                      "ratio_pct"
+                    ]
+                  },
+                  "operands": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "value",
+                        "unit",
+                        "evidence_index"
+                      ],
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "evidence_index": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          }
+        },
         "value": {
           "type": "string"
         },
