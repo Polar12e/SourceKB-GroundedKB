@@ -9,6 +9,7 @@ import sys
 import time
 import urllib.request
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -59,6 +60,22 @@ def _citation_matches_evidence(citation: dict, evidence: dict) -> bool:
     )
 
 
+def verified_citations(citations: list[dict], hard_negatives: list[dict], pages: dict | None) -> list[dict]:
+    """Shared authenticity gate for the frozen and evidence-equivalence scorers."""
+    def valid(item: dict) -> bool:
+        if any(_citation_matches_evidence(item, hn) for hn in hard_negatives):
+            return False
+        if not item.get("quote", "").strip():
+            return False
+        if pages is None:
+            return True
+        source = pages.get((item["document_id"], item["page"]), [])
+        start, end = item["line_start"], item["line_end"]
+        return 1 <= start <= end <= len(source) and page_lines(item["quote"]) == source[start - 1:end]
+
+    return [c for c in citations if valid(c)]
+
+
 def score_answer(case: dict, payload: dict, latency_ms: float, *, pages: dict | None = None) -> dict:
     """Compute EvalResult payload and auxiliary classification flags for one case."""
 
@@ -81,18 +98,7 @@ def score_answer(case: dict, payload: dict, latency_ms: float, *, pages: dict | 
         acceptable = gold + list(case.get("acceptable_evidence") or [])
         hard_negatives = list(case.get("hard_negatives") or [])
 
-        def valid(item: dict) -> bool:
-            if any(_citation_matches_evidence(item, hn) for hn in hard_negatives):
-                return False
-            if not item.get("quote", "").strip():
-                return False
-            if pages is None:
-                return True
-            source = pages.get((item["document_id"], item["page"]), [])
-            start, end = item["line_start"], item["line_end"]
-            return 1 <= start <= end <= len(source) and page_lines(item["quote"]) == source[start - 1:end]
-
-        verified = [c for c in citations if valid(c)]
+        verified = verified_citations(citations, hard_negatives, pages)
         good = sum(any(_citation_matches_evidence(c, ev) for ev in acceptable) for c in verified)
         citation_precision = good / len(citations) if citations else 0.0
         covered = sum(any(_citation_matches_evidence(c, ev) for c in verified) for ev in gold)
@@ -194,7 +200,11 @@ def summarize_results(cases: list[dict], results: list[dict]) -> dict[str, objec
     }
 
 
-def _call_ask(ask_url: str, case: dict, timeout: float = 30.0) -> tuple[dict, float]:
+class ModelUnavailable(RuntimeError):
+    """A degraded response must not be published as a live model benchmark."""
+
+
+def _call_ask(ask_url: str, case: dict, timeout: float = 30.0) -> tuple[dict, float, str]:
     body = {"question": case["question"], "top_k": 4}
     if case.get("filters"):
         body["filters"] = case["filters"]
@@ -206,9 +216,10 @@ def _call_ask(ask_url: str, case: dict, timeout: float = 30.0) -> tuple[dict, fl
     )
     started = time.perf_counter()
     with urllib.request.urlopen(req, timeout=timeout) as resp:
+        model_status = resp.headers.get("X-Model-Status", "unknown")
         payload = json.loads(resp.read().decode("utf-8"))
     elapsed_ms = (time.perf_counter() - started) * 1000.0
-    return payload, elapsed_ms
+    return payload, elapsed_ms, model_status
 
 
 def _run_with_spawned_stack(
@@ -264,14 +275,20 @@ def _evaluate_cases(
     corpus: Path,
     answer_validator: Draft202012Validator,
     result_validator: Draft202012Validator,
+    workers: int = 1,
+    require_model: bool = False,
 ) -> list[dict]:
     pages = {(p.document_id, p.page): page_lines(p.text) for p in load_pages_jsonl(corpus)}
-    results: list[dict] = []
-    for case in cases:
+
+    def evaluate(case: dict) -> dict:
         try:
-            payload, latency_ms = _call_ask(ask_url, case)
+            payload, latency_ms, model_status = _call_ask(ask_url, case)
+            if require_model and model_status != "available":
+                raise ModelUnavailable(f"{case['case_id']}: model status {model_status}, aborting live evaluation")
             answer_validator.validate(payload)
             result = score_answer(case, payload, latency_ms, pages=pages)
+        except ModelUnavailable:
+            raise
         except Exception as exc:
             result = {
                 "case_id": case["case_id"],
@@ -286,8 +303,16 @@ def _evaluate_cases(
                 "error": str(exc),
             }
         result_validator.validate(result)
-        results.append(result)
-    return results
+        return result
+
+    if workers == 1:
+        return [evaluate(case) for case in cases]
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        # Bound in-flight work so a provider outage stops queued requests.
+        results = []
+        for i in range(0, len(cases), workers):
+            results.extend(executor.map(evaluate, cases[i:i + workers]))
+        return results
 
 
 def build_markdown(
@@ -356,12 +381,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--ask-url", default=None, help="Existing /ask endpoint; omit to spawn local stack")
+    parser.add_argument("--require-model", action="store_true",
+                        help="Abort if the live Agent does not confirm model availability")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent requests to an existing --ask-url (1-8)")
     parser.add_argument("--llm", action="store_true", help="Enable LLM_ENABLED=true when spawning local stack")
     parser.add_argument("--retrieval-channel", help="Retrieval channel for the spawned stack")
     parser.add_argument("--out", type=Path, default=ROOT / "eval-results" / "answer_enterprise_v1.md")
     parser.add_argument("--json-out", type=Path, default=ROOT / "eval-results" / "answer_enterprise_v1.json")
     args = parser.parse_args(argv)
 
+    if not 1 <= args.workers <= 8 or (args.workers > 1 and not args.ask_url):
+        parser.error("--workers requires a live URL for concurrency, range 1-8")
+    if args.require_model and not args.ask_url:
+        parser.error("--require-model needs --ask-url")
     cases = load_cases(args.cases)
     registry, schemas = _schema_registry()
     answer_validator = Draft202012Validator(schemas["answer.schema.json"], registry=registry)
@@ -371,13 +403,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.ask_url:
         if args.retrieval_channel:
             parser.error("--retrieval-channel applies only to a spawned stack")
-        results = _evaluate_cases(
-            args.ask_url,
-            cases,
-            corpus=args.corpus,
-            answer_validator=answer_validator,
-            result_validator=result_validator,
-        )
+        try:
+            results = _evaluate_cases(
+                args.ask_url,
+                cases,
+                corpus=args.corpus,
+                workers=args.workers,
+                require_model=args.require_model,
+                answer_validator=answer_validator,
+                result_validator=result_validator,
+            )
+        except ModelUnavailable as exc:
+            parser.exit(2, f"{exc}\n")
         mode = f"live:{args.ask_url}"
     else:
         results, retrieval = _run_with_spawned_stack(
@@ -406,7 +443,8 @@ def main(argv: list[str] | None = None) -> int:
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
     args.json_out.write_text(
         json.dumps(
-            {"mode": mode, "retrieval": retrieval, "summary": summary, "results": results},
+            {"mode": mode, "workers": args.workers, "retrieval": retrieval,
+             "fingerprint": fingerprint(args.corpus, args.cases), "summary": summary, "results": results},
             ensure_ascii=False, indent=2,
         ) + "\n",
         encoding="utf-8",

@@ -86,4 +86,4 @@ Agent 先检索，缺少可定位证据时拒答。模型启用后，可以在�
 
 引用通过文档 ID、页码、行区间和原文连接回网页预览或来源链接。Gateway、Ingest、Agent 和 Retrieval 各自验证令牌。即使直连服务或自行提交 `knowledge_base_id`，也只能访问令牌所属的库。`visibility` 和 `lifecycle_status` 继续作为库内文档过滤。 [接口契约](../contracts/openapi.yaml) · [部署与授权配置](../deploy/README.md#知识库访问范围)
 
-原始设计和迁移过程见 [交接记录](../HANDOVER.md) 和 [历史流程图](flowcharts.md)。
+系统启动、入库恢复、检索重排与问答校验流程图见 [架构与流程图](flowcharts.md) 和 [图表浏览页](diagrams/index.html)。

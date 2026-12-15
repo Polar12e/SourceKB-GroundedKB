@@ -120,11 +120,4 @@
 
 ## 本地复核
 
-本次仅新增调研材料。向量和 LLM 记录来自已有的 `eval-results/p11_crossdoc.json` 与 `eval-results/grounding_v2_llm.json`，记录版本为 `22cc2fa`。使用本机私有语料离线运行，未调用外部模型或连接数据库。实验脚本和输出放在 Git 忽略的本机目录，普通克隆不包含这些输入和产物。
-
-```bash
-PYTHONPATH=. .venv/bin/python eval-results/review-20261214/replay.py
-PYTHONPATH=. .venv/bin/python eval-results/review-20261214/profile_cost.py
-```
-
-公开的基线复现步骤见[评测说明](../eval/README.md)。历史判断和技术背景见[上轮策略评估](strategy-review.md)与[上线复测](milestone-settlement-2026-12.md)。
+本文的向量和 LLM 统计基于版本 `22cc2fa` 的离线复核记录整理。公开的基线复现步骤见[评测说明](../eval/README.md)，历史阶段上线复测见[上线复测](milestone-settlement-2026-12.md)。

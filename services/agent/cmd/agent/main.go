@@ -34,6 +34,10 @@ func main() {
 		os.Exit(1)
 	}
 	handler.WithMaxTokens(maxTokens)
+	if err := handler.SetFactMode(config.EnvOr("FACT_ENGINE_MODE", "enforce")); err != nil {
+		slog.Error("invalid agent configuration", "error", err)
+		os.Exit(1)
+	}
 	if publicBase := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); publicBase != "" {
 		handler.WithPublicBaseURL(publicBase)
 	}

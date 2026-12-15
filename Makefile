@@ -23,12 +23,16 @@ export PIP_CACHE_DIR
 
 SERVICES := gateway ingest agent model-gateway
 
-.PHONY: help env fmt tidy vet test check build clean run-gateway run-ingest run-agent run-model-gateway run-local test-system test-ingest \
+.PHONY: replay-finance outage-finance eval-finance demo-fact help env fmt tidy vet test check build clean run-gateway run-ingest run-agent run-model-gateway run-local test-system test-ingest \
 	py-install py-test contracts test-all check-all compose-config py-run-retrieval eval eval-ab eval-crossdoc eval-ask eval-ask-v2 ci
 
 help:
 	@echo "GroundedKB development commands"
 	@echo "  Go:"
+	@echo "    make demo-fact  simulate a wrong ratio, a rejected draft and a model outage"
+	@echo "    make replay-finance SNAPSHOT=...  replay a finance snapshot against local retrieval"
+	@echo "    make outage-finance  compare off/enforce with a simulated model outage"
+	@echo "    make eval-finance  run 100 questions on a live stack (may incur model charges)"
 	@echo "    make env        print Go environment exports"
 	@echo "    make fmt        run gofmt on all packages"
 	@echo "    make tidy       run go mod tidy"
@@ -55,6 +59,9 @@ help:
 	@echo "    make compose-config  validate both Compose configurations"
 	@echo "  Cleanup:"
 	@echo "    make clean      remove bin/"
+
+demo-fact:
+	@$(GO) test -count=1 -v -run "^Test(FactLiteAskDemo|AskRecoversToolEvidence|GatewayPaymentRecovery)$$" ./internal/agent
 
 env:
 	@echo "export GOCACHE=$(GOCACHE)"
@@ -153,3 +160,31 @@ ci: check-all
 
 clean:
 	rm -rf bin
+
+FINANCE_DIR ?= eval-results/finance-$(shell date +%Y%m%d-%H%M%S)
+FINANCE_RETRIEVAL ?= http://127.0.0.1:8081
+FINANCE_ASK ?= http://127.0.0.1:8080/ask
+FINANCE_WORKERS ?= 1
+
+replay-finance outage-finance eval-finance: FINANCE_RUN := $(FINANCE_DIR)
+
+replay-finance:
+	@test -f "$(SNAPSHOT)" || { echo "Set SNAPSHOT to a saved finance run JSON"; exit 1; }
+	@mkdir -p "$(FINANCE_RUN)"
+	DISCLOSURE_SNAPSHOT="$(abspath $(SNAPSHOT))" DISCLOSURE_OUTPUT="$(abspath $(FINANCE_RUN))/replay.json" \
+		DISCLOSURE_RETRIEVAL="$(FINANCE_RETRIEVAL)" $(GO) test -count=1 -run '^TestReplayDisclosure$$' ./internal/agent
+	$(PYTHON) -m eval.compare_answers "$(SNAPSHOT)" "$(FINANCE_RUN)/replay.json" --out "$(FINANCE_RUN)/comparison.md"
+
+outage-finance:
+	@mkdir -p "$(FINANCE_RUN)"
+	FINANCE_OUTAGE_DIR="$(abspath $(FINANCE_RUN))" DISCLOSURE_RETRIEVAL="$(FINANCE_RETRIEVAL)" \
+		$(GO) test -timeout 10m -count=1 -run '^TestFinanceOutage$$' ./internal/agent
+	$(PYTHON) -m eval.compare_answers "$(FINANCE_RUN)/off.json" "$(FINANCE_RUN)/enforce.json" --out "$(FINANCE_RUN)/comparison.md"
+
+eval-finance:
+	@mkdir -p "$(FINANCE_RUN)"
+	@test ! -e "$(FINANCE_RUN)/live.json" && test ! -e "$(FINANCE_RUN)/live.md"
+	$(PYTHON) -m eval.run_answer --ask-url "$(FINANCE_ASK)" --require-model --workers "$(FINANCE_WORKERS)" \
+		--cases eval/datasets/finance_crossdoc_v1.json --corpus data/private/corpus/pages.jsonl \
+		--manifest data/manifests/documents.json --out "$(FINANCE_RUN)/live.md" --json-out "$(FINANCE_RUN)/live.json"
+	$(PYTHON) -m eval.compare_answers "$(FINANCE_RUN)/live.json" --out "$(FINANCE_RUN)/comparison.md"

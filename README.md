@@ -4,6 +4,8 @@ GroundedKB 是可自部署的企业文档知识库，首批场景是财报披露
 
 Go 负责 API、异步入库和 Agent 编排，Python 负责解析与检索，在线数据存储在 PostgreSQL。知识库管理与入库流程的设计参考见 [架构文档](docs/architecture.md#知识库产品边界)。
 
+年报数值核验可用 `make demo-fact` 离线演示。参见[事实执行轻量版设计与演示](docs/fact-lite.md)。
+
 ## 快速开始
 
 需要 Go、Python 3.14 和 Make。可以先用仓库内的合成语料体验 `/search` 与 `/ask`。
@@ -68,4 +70,5 @@ make eval-ask-v2     # 合成政策和财报样例的 /ask 质量评测
 
 - [当前架构](docs/architecture.md) 记录运行模式、服务职责和关键数据流。
 - [结算报告](docs/milestone-settlement-2026-12.md) 记录 M0–M2、P1.1 语义检索、引用校验复测和双库隔离验收。
-- [历史流程图](docs/flowcharts.md)、[交接记录](HANDOVER.md)、[迁移记录](docs/migration-from-annual-report.md) 与 [任务日志](docs/task-log.md) 保留早期设计和取舍。
+- [架构与流程图](docs/flowcharts.md) 与 [图表浏览页](docs/diagrams/index.html) 展示系统启动、运行时序、入库恢复、检索重排与验证全链路。
+- [事实执行层说明](docs/fact-lite.md)、[跨文档审计](docs/crossdoc-architecture-audit.md) 与 [技术交接与面试指南](INTERVIEW_HANDOVER.md) 记录最新年报核验与评测口径。

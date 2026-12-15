@@ -140,21 +140,21 @@
 <header>
   <div class="wrap">
     <span class="badge"><span class="dot"></span> GroundedKB · 程序运行流程图</span>
-    <h1>从文档入库到可核对的问答溯源</h1>
+    <h1>从可恢复入库到事实验证的问答溯源</h1>
     <p class="lede">
-      按下面 9 张图浏览一遍，就能看清本地与 Compose 双模式启动顺序、8 服务在线拓扑、
-      <code>kbscope</code> 知识库隔离、<code>pgvector-rerank</code> 混合检索，以及多工具 Agent 如何做引用校验与规则拒答。
+      按下面 9 张图浏览一遍，就能看清双模式启动、8 服务在线拓扑与 Web UI、带租约恢复和原子快照发布的入库链路、
+      <code>pgvector-rerank</code> 混合检索，以及 <code>intake</code> + 4 工具环 + <code>fact_lite</code> / <code>recovery</code> 如何协同保障数字与口径正确。
     </p>
     <div class="meta">
-      <span>baseline 234c80c</span>
+      <span>2026-12-14 最新架构</span>
       <span>Go + Python + pgvector</span>
-      <span>8 在线服务</span>
+      <span>8 在线服务 + Web UI</span>
       <span>9 张图 · PNG / SVG</span>
     </div>
     <div class="route">
-      <div><b>① 先看启动与全景</b><small>本地进程栈 vs 8 容器在线编排</small></div>
-      <div><b>② 再看入库与检索</b><small>洗格式 / 原点锚 / E5 HNSW 重排</small></div>
-      <div><b>③ 最后看决策与校验</b><small>工具环 / grounding / 原文跳转链接</small></div>
+      <div><b>① 先看启动与全景</b><small>本地进程栈 vs 8 容器在线编排 + Web UI</small></div>
+      <div><b>② 再看入库与检索</b><small>租约恢复 / 快照可见性 / E5 HNSW 重排</small></div>
+      <div><b>③ 最后看核验与评测</b><small>4 工具环 / fact_lite 重算 / 双口径回归</small></div>
     </div>
   </div>
 </header>
@@ -164,8 +164,8 @@
     <a href="#startup"><b>01</b>启动</a>
     <a href="#sequence"><b>02</b>运行时序</a>
     <a href="#overview"><b>03</b>系统全景</a>
-    <a href="#states"><b>04</b>校验决策</a>
-    <a href="#corpus"><b>05</b>入库语料</a>
+    <a href="#states"><b>04</b>校验与恢复</a>
+    <a href="#corpus"><b>05</b>入库与发布</a>
     <a href="#retrieval"><b>06</b>检索内部</a>
     <a href="#eval"><b>07</b>评测闭环</a>
     <a href="#delivery"><b>08</b>交付验证</a>
@@ -179,8 +179,8 @@
     <p class="eyebrow">01 · Startup</p>
     <h2>启动：本地进程栈与 Compose 在线编排</h2>
     <p class="lead">
-      本地开发由 <code>scripts/local_stack.py</code> 依次拉起 <code>retrieval</code>、<code>model-gateway</code>、<code>agent</code> 与 <code>gateway</code>；
-      在线 Compose（7/8 容器）先等待 <code>postgres</code>、<code>parser</code> 与 <code>embedding</code> 就绪，待 <code>retrieval</code> 完成向量回填与 HNSW 构建后再启动 <code>ingest</code>、<code>agent</code> 和 <code>gateway</code>。
+      本地开发由 <code>scripts/local_stack.py</code> 依次拉起 <code>retrieval</code>、<code>model-gateway</code>、<code>agent</code>（加载 <code>FACT_ENGINE_MODE</code>）与 <code>gateway</code>（含 <code>GET /</code> Web UI）；
+      在线 Compose（7/8 容器）先就绪 <code>postgres</code>、<code>parser</code> 与 <code>embedding</code>，待 <code>retrieval</code> 回填向量并由 <code>Publisher</code> 切换快照后，再启动 <code>ingest</code>、<code>agent</code> 与 <code>gateway</code>。
     </p>
     <figure class="medium">
       <a href="01-startup.png" target="_blank" rel="noopener">
@@ -192,37 +192,37 @@
       </figcaption>
     </figure>
     <p class="callout">
-      <b>启动约定：</b>未设置 <code>DATABASE_URL</code> 时 <code>retrieval</code> 直接加载本地 JSONL 语料；语义模式重启动或热重载会按内容摘要增量回填缺失向量，支持断点续算。
+      <b>开关与回滚：</b><code>FACT_ENGINE_MODE</code> 支持 <code>off</code>、<code>shadow</code> 与默认 <code>enforce</code>，调整后只需重建 <code>agent</code> 容器即可生效或回滚。
     </p>
   </section>
 
   <section id="sequence">
     <p class="eyebrow">02 · Runtime sequence</p>
-    <h2>运行时序：一次 <code>/ask</code> 的多工具与校验调用链</h2>
+    <h2>运行时序：一次 <code>/ask</code> 的规划、多工具与事实恢复链</h2>
     <p class="lead">
-      <code>gateway</code> 校验 Bearer 令牌映射的 <code>kbscope</code> 并透传 <code>X-Request-ID</code>；<code>agent</code> 先做首轮检索，
-      无合法证据直接拒答且不调模型；进入 LLM 路径后通过最多 5 步工具环补页或算术计算，再经严格校验返回带 <code>citation.url</code> 的结果，最后异步写库 <code>agent_traces</code>。
+      <code>gateway</code> 校验 <code>kbscope</code> 并注入 <code>X-Request-ID</code>；<code>agent</code> 先列可用目录并经 <code>planIntake</code> 规划查询，在不放宽调用方过滤的前提下做初检与默认最多 8 步（<code>AGENT_MAX_STEPS=8</code>）的 4 工具环；
+      草稿经 <code>fact_lite</code> 与 <code>grounding</code> 核验，上游 402（触发 60 秒冷却）或校验失败时转入 <code>recoverDisclosure</code> 恢复，响应附带 <code>X-Model-Status</code> 并异步落库 <code>agent_traces</code>。
     </p>
     <figure>
       <a href="02-runtime-sequence.png" target="_blank" rel="noopener">
-        <img src="02-runtime-sequence.png" alt="一次 /ask 请求的跨服务运行时序图" loading="lazy">
+        <img src="02-runtime-sequence.png" alt="一次 /ask 请求的规划、4 工具环、fact_lite 与恢复运行时序图" loading="lazy">
       </a>
       <figcaption>
-        <span>客户端 → gateway → agent → retrieval / model-gateway / PostgreSQL</span>
+        <span>客户端 → gateway → agent (intake / 4 工具环 / fact_lite / recovery) → retrieval / model-gateway / PostgreSQL</span>
         <span class="links"><a href="02-runtime-sequence.png" target="_blank" rel="noopener">PNG</a><a href="02-runtime-sequence.svg" target="_blank" rel="noopener">SVG</a></span>
       </figcaption>
     </figure>
     <p class="callout">
-      <b>关键点：</b>工具环中二次调用 <code>search_knowledge_base</code> 会强制继承请求的 <code>knowledge_base_id</code> 与原始过滤条件，防止模型越权或越过滤范围搜回外库噪声。
+      <b>权限隔离：</b><code>intake</code> 推断过滤在初检 0 命中时可以放宽，但调用方传入的 <code>filters</code> 与令牌绑定的 <code>knowledge_base_id</code> 在初检、工具环和恢复补查中绝不会放宽。
     </p>
   </section>
 
   <section id="overview">
     <p class="eyebrow">03 · System map</p>
-    <h2>系统全景：8 服务在线架构与存储边界</h2>
+    <h2>系统全景：8 服务在线架构、Web UI 与发布边界</h2>
     <p class="lead">
-      所有在线组件均实线运行：<code>gateway</code>（8080）做统一反代与鉴权，<code>ingest</code>（8082 / 28082）管理上传、状态与原文件/高亮预览，
-      <code>parser</code>（8085）做格式清洗与切分，<code>retrieval</code>（8081）协同 <code>embedding</code>（8086）与 <code>PostgreSQL + pgvector</code>（5432）完成混合召回重排。
+      <code>gateway</code>（8080）挂载 <code>GET /</code> Web UI（<code>internal/gatewayui</code>）并统一反代鉴权；<code>ingest</code>（8082 / 28082）与 <code>retrieval</code>（8081）通过 PostgreSQL 的
+      <code>ingest_jobs.lease_until</code> 与 <code>documents.index_status</code> 解耦入库解析与快照可见性；<code>agent</code>（8083 / 28083）集成了规划、4 工具环、事实重算与故障恢复。
     </p>
     <figure>
       <a href="03-system-overview.png" target="_blank" rel="noopener">
@@ -236,36 +236,36 @@
   </section>
 
   <section id="states">
-    <p class="eyebrow">04 · Grounding &amp; States</p>
-    <h2>四态决策：工具环、<code>grounding</code> 校验与回退</h2>
+    <p class="eyebrow">04 · Fact Execution &amp; Recovery</p>
+    <h2>决策与校验：规划初检、4 工具环、轻量事实验证与恢复</h2>
     <p class="lead">
-      除了前闸拒答（<code>insufficient_evidence</code> / <code>unverified</code>）与政策版本确定性差值比较路径外，
-      LLM 输出会进入 <code>grounding.go</code> 对引用 ID、主体、期间、指标、数值与 <code>calc</code> 计算依据做联合核验，任一失败即安全退回抽取式并附可点击引用链接。
+      针对“数字与引用页码均真实存在，但模型选错合并/母公司列”的隐蔽错误，<code>fact_lite.go</code> 在 <code>enforce</code> 模式绑定完整年报表头与双年双列并用 <code>math/big.Rat</code> 重算渲染；
+      遇到模型 402 不可用或草稿拒收时，<code>recovery.go</code> 在 2.5 秒预算内基于完整年报或目录唯一披露做受限补查恢复，否则退回政策比较、抽取式或规则拒答。
     </p>
     <figure class="narrow">
       <a href="04-ask-three-states.png" target="_blank" rel="noopener">
-        <img src="04-ask-three-states.png" alt="/ask 决策、多工具环与 grounding 校验流程图" loading="lazy">
+        <img src="04-ask-three-states.png" alt="/ask 规划、4 工具环、fact_lite 与 recovery 决策流程图" loading="lazy">
       </a>
       <figcaption>
-        <span>前闸规则拒答 · 政策差值直算 · 工具环 + grounding 校验四态分叉</span>
+        <span>LLM 开关 · 4 工具环 · fact_lite 有理数重算 · grounding · 2.5s 受限恢复</span>
         <span class="links"><a href="04-ask-three-states.png" target="_blank" rel="noopener">PNG</a><a href="04-ask-three-states.svg" target="_blank" rel="noopener">SVG</a></span>
       </figcaption>
     </figure>
   </section>
 
   <section id="corpus">
-    <p class="eyebrow">05 · Ingest &amp; Corpus</p>
-    <h2>入库与语料生产：格式清洗、原点锚与向量回填</h2>
+    <p class="eyebrow">05 · Ingest &amp; Publication</p>
+    <h2>入库与发布：格式清洗、原点锚、租约恢复与快照切换</h2>
     <p class="lead">
-      支持 <code>POST /documents</code> 在线异步上传与 <code>seed_postgres.py</code> 批量导入。<code>Parser</code> 在入库前统一清洗零宽噪声和重复页眉页脚，
-      记录行级 <code>char_start..char_end</code> 与 PDF 归一化 <code>bbox</code>，按财报或政策条款双模式切分（含表格与代码块保护），最终入库 Postgres 并增量算 E5 向量。
+      上传在同一事务写入文档与任务，Worker 用 <code>FOR UPDATE OF d,j SKIP LOCKED</code> 领取并设 <code>lease_until</code> 后释放事务锁；写回受 <code>attempt</code> 递增栅栏保护，防租约过期重领后旧 Worker 覆盖新版本。
+      落库置为 <code>status=ready</code> 与 <code>index_status=pending</code> 后，由 <code>Publisher</code> 校验分块、回填 E5 向量并原子切换快照，再确认 <code>visible</code>。
     </p>
     <figure>
       <a href="05-corpus-pipeline.png" target="_blank" rel="noopener">
-        <img src="05-corpus-pipeline.png" alt="在线入库、格式清洗、原点锚与向量回填流程图" loading="lazy">
+        <img src="05-corpus-pipeline.png" alt="入库清洗、原点锚、租约恢复与 Publisher 快照原子发布流程图" loading="lazy">
       </a>
       <figcaption>
-        <span>上传 / 批量 → 清洗 &amp; 原点锚 → auto 双模式切分 → Postgres → E5 热回填</span>
+        <span>同事务入队 → SKIP LOCKED + lease_until → Parser 原点锚 → attempt 栅栏 → Publisher 原子切换</span>
         <span class="links"><a href="05-corpus-pipeline.png" target="_blank" rel="noopener">PNG</a><a href="05-corpus-pipeline.svg" target="_blank" rel="noopener">SVG</a></span>
       </figcaption>
     </figure>
@@ -275,7 +275,7 @@
     <p class="eyebrow">06 · Retrieval</p>
     <h2>检索内部：双域词表与 <code>pgvector</code> HNSW 重排</h2>
     <p class="lead">
-      所有检索受 <code>kbscope</code> 隔离到单个知识库。<code>expanded</code> 按 <code>finance</code>（财务词表 + 报表先验）与 <code>policy</code>（制度词表、零报表偏置）分域；
+      所有检索及 <code>/documents</code> 目录过滤均受 <code>kbscope</code> 严格隔离到单一知识库。<code>expanded</code> 按 <code>finance</code>（财务词表 + 报表先验）与 <code>policy</code>（制度词表、零报表偏置）分域；
       在线 <code>pgvector-rerank</code> 结合库内 BM25 与 HNSW 余弦召回，按 <code>chunk_id</code> 做 RRF 融合后再按 IDF 词覆盖率重排。
     </p>
     <figure class="narrow">
@@ -291,17 +291,17 @@
 
   <section id="eval">
     <p class="eyebrow">07 · Evaluation</p>
-    <h2>评测闭环：检索 + 问答双层回归与五指纹防漂移</h2>
+    <h2>评测闭环：检索 + 跨文档 100 题 + 逐事实双口径回归</h2>
     <p class="lead">
-      检索评估覆盖 Midea 10 题与跨文档 40 题（对比 <code>expanded</code>、<code>pgvector</code> 与 <code>pgvector-rerank</code>）；
-      问答评估使用 <code>enterprise_kb_v1</code>（13 题）与 <code>enterprise_kb_v2</code>（18 题，含表格、政策版本比较与诱饵负例），当前 <code>v2</code> 在 LLM 模式达到 <b>18/18</b>、抽取式 <b>17/18</b>、负例误答 <b>0/5</b>。
+      跨文档财务问答扩展为 100 题（90 正例 + 10 负例，全部数据集共 141 cases）。<code>eval/compare_answers.py</code> 对同一份输出并行计算“原严格口径”和“逐事实等效口径”，
+      将恢复收益（固定 100 题历史快照回放：严格 65→73、逐事实 82→95）与评分口径变化严格拆开，并由 <code>--require-model</code> 核对 <code>X-Model-Status=available</code>。
     </p>
     <figure class="medium">
       <a href="07-eval-loop.png" target="_blank" rel="noopener">
-        <img src="07-eval-loop.png" alt="检索与端到端 /ask 双层评测闭环流程图" loading="lazy">
+        <img src="07-eval-loop.png" alt="检索与跨文档 100 题逐事实双口径评测闭环流程图" loading="lazy">
       </a>
       <figcaption>
-        <span>检索数据集 (10 + 40 题) &amp; 问答数据集 (13 + 18 题) → 五指纹 → 结算基准</span>
+        <span>141 条评测用例 · 五指纹防漂移 · 原严格 vs 逐事实等效双口径对比</span>
         <span class="links"><a href="07-eval-loop.png" target="_blank" rel="noopener">PNG</a><a href="07-eval-loop.svg" target="_blank" rel="noopener">SVG</a></span>
       </figcaption>
     </figure>
@@ -309,17 +309,17 @@
 
   <section id="delivery">
     <p class="eyebrow">08 · Delivery</p>
-    <h2>交付与验证：CI 三段 + 独立端口黑盒 e2e</h2>
+    <h2>交付与验证：CI 三段 + 黑盒 / 崩溃恢复 / 离线演示</h2>
     <p class="lead">
-      CI 跑通 Go 46 项测试/vet/build、Python 109 passed、契约校验（13 JSON Schema + 81 eval cases + OpenAPI 3.1.0）及基础/语义双 Compose 配置；
-      本地 <code>make test-system</code> 通过 <code>local_stack.py</code> 跑 16 条黑盒 e2e，Compose 实机覆盖上传回填、HNSW 与双库隔离验证。
+      CI 验证 Go 71 项单测/vet/build、Python 163 passed、契约校验（13 JSON Schema + 11 examples + 141 eval cases + OpenAPI 3.1.0）及双 Compose 编排；
+      本地支持秒级无依赖 <code>make demo-fact</code> 演示、<code>make test-system</code> 16 条 e2e 与 <code>make test-ingest</code> 临时 PostgreSQL 崩溃恢复实测。
     </p>
     <figure class="medium">
       <a href="08-delivery-pipeline.png" target="_blank" rel="noopener">
-        <img src="08-delivery-pipeline.png" alt="CI 三段与本地黑盒/Compose 验收流程图" loading="lazy">
+        <img src="08-delivery-pipeline.png" alt="CI 三段与 demo-fact / test-system / test-ingest 验收流程图" loading="lazy">
       </a>
       <figcaption>
-        <span>Go + Python + Compose 三段 CI · 本地 16 条 e2e · 实机双库验收</span>
+        <span>71 Go tests · 163 Python tests · 141 eval cases · demo-fact / test-ingest</span>
         <span class="links"><a href="08-delivery-pipeline.png" target="_blank" rel="noopener">PNG</a><a href="08-delivery-pipeline.svg" target="_blank" rel="noopener">SVG</a></span>
       </figcaption>
     </figure>
@@ -329,14 +329,15 @@
     <p class="eyebrow">09 · One page</p>
     <h2>全景一页图</h2>
     <p class="lead">
-      一屏看全系统闭环：异步入库洗格式/原点锚进 <code>PostgreSQL + pgvector</code> → <code>kbscope</code> 隔离混合检索与重排 → 前闸拒答 / 多工具环 → <code>grounding</code> 核验与可点击原文跳转。
+      一屏看全闭环：租约恢复与 <code>Publisher</code> 原子快照入库 → <code>gateway</code> Web UI 与 <code>kbscope</code> 鉴权 → <code>intake</code> + 4 工具环 + 混合重排 →
+      <code>fact_lite</code> 列绑定重算、<code>grounding</code> 与 <code>recovery</code> 保障可核对溯源。
     </p>
     <figure>
       <a href="09-resume-onepager.png" target="_blank" rel="noopener">
-        <img src="09-resume-onepager.png" alt="GroundedKB 全景一页流程图" loading="lazy">
+        <img src="09-resume-onepager.png" alt="GroundedKB 2026-12-14 全景一页流程图" loading="lazy">
       </a>
       <figcaption>
-        <span>入库 · pgvector 重排 · 多工具 Agent · grounding 核验一页版</span>
+        <span>可恢复入库 · 混合重排 · 4 工具 Agent · 轻量事实执行一页版</span>
         <span class="links"><a href="09-resume-onepager.png" target="_blank" rel="noopener">PNG</a><a href="09-resume-onepager.svg" target="_blank" rel="noopener">SVG</a></span>
       </figcaption>
     </figure>
@@ -346,7 +347,7 @@
 
 <footer>
   <div class="wrap">
-    GroundedKB · 代码基线 <code>234c80c</code> · 图由 Mermaid 导出，源文件在
+    GroundedKB · 2026-12-14 最新架构 · 图由 Mermaid 导出，源文件在
     <a href="../flowcharts.md">docs/flowcharts.md</a>。单独看文字版说明：<a href="README.md">README.md</a>。
   </div>
 </footer>

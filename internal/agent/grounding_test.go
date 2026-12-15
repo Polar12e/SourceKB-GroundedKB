@@ -19,6 +19,11 @@ func groundingHit(text string) searchHit {
 
 func askWithGroundingFixture(t *testing.T, question string, hits []searchHit, candidate, expression string) answer {
 	t.Helper()
+	return askWithFactMode(t, askRequest{Question: question}, hits, candidate, expression, "off")
+}
+
+func askWithFactMode(t *testing.T, req askRequest, hits []searchHit, candidate, expression, mode string) answer {
+	t.Helper()
 	retrieval := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/search" {
 			http.NotFound(w, r)
@@ -37,7 +42,9 @@ func askWithGroundingFixture(t *testing.T, question string, hits []searchHit, ca
 		msg := chatMessage{Role: "assistant", Content: mustJSON(llmAnswer{
 			Answer: candidate, Status: "ok", Citations: []string{hits[0].ChunkID},
 		})}
-		if expression != "" && len(request.Messages) == 2 {
+		if len(request.Tools) == 0 {
+			msg.Content = mustJSON(intakePlan{Intent: "lookup", Queries: []string{req.Question}})
+		} else if expression != "" && len(request.Messages) == 2 {
 			msg.Content = ""
 			msg.ToolCalls = []chatToolCall{{
 				ID: "calc-test", Type: "function",
@@ -57,9 +64,12 @@ func askWithGroundingFixture(t *testing.T, question string, hits []searchHit, ca
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := handler.SetFactMode(mode); err != nil {
+		t.Fatal(err)
+	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/ask",
-		strings.NewReader(mustJSON(askRequest{Question: question}))))
+		strings.NewReader(mustJSON(req))))
 	var got answer
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &got) != nil {
 		t.Fatalf("unexpected HTTP response: %d %s", response.Code, response.Body)

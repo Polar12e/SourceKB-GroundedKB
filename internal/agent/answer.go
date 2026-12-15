@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -93,6 +94,8 @@ type TraceRecorder interface {
 // Handler answers /ask by coordinating retrieval, optional multi-step LLM
 // tool calls, and citation/evidence verification with deterministic fallback.
 type Handler struct {
+	modelResumeAt atomic.Int64 // Unix milliseconds, shared by planning and generation
+	factMode      string
 	retrievalURL  string
 	modelURL      string
 	llmEnabled    bool
@@ -310,6 +313,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveLLM(w, r, started, traceID, request, topK)
 		return
 	}
+	w.Header().Set("X-Model-Status", "disabled")
 	h.serveExtractive(w, r, started, traceID, request, topK)
 }
 
@@ -447,7 +451,7 @@ func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.
 	}
 
 	agentStarted := time.Now()
-	generated, trace, err := h.answerWithLLM(ctx, traceID, agentRunInput{
+	input := agentRunInput{
 		question:        request.Question,
 		hits:            verified,
 		filters:         request.Filters,
@@ -456,7 +460,15 @@ func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.
 		plan:            plan,
 		effectiveFilter: effectiveFilters,
 		topK:            topK,
-	})
+	}
+	generated, trace, err := h.answerWithLLM(ctx, traceID, input)
+	// Expose availability separately from answer correctness. Never forward
+	// provider messages, billing information or the draft to clients.
+	if trace.modelUnavailable {
+		w.Header().Set("X-Model-Status", "unavailable")
+	} else {
+		w.Header().Set("X-Model-Status", "available")
+	}
 	llmMS += time.Since(agentStarted).Milliseconds()
 	trace.PromptTokens += planUsage.PromptTokens
 	trace.CompletionTokens += planUsage.CompletionTokens
@@ -484,26 +496,29 @@ func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.
 	fallbackReason := err.Error()
 	slog.Warn("llm answer rejected", "reason", err, "trace_id", traceID)
 
-	var fallback answer
-	outcome := "fallback"
-	if len(verified) > 0 {
-		if calculated, handled := h.compareLodging(ctx, traceID, request.Question, verified); handled {
-			fallback = calculated
-			outcome = "fallback_policy_comparison"
-		} else {
-			fallback = h.extractiveAnswer(request.Question, verified, fallbackWarning)
-			if fallback.Status != "ok" {
-				outcome += "_insufficient"
+	recoveryStarted := time.Now()
+	fallback, outcome := h.recoverDisclosure(ctx, traceID, input, &trace)
+	retrievalMS += time.Since(recoveryStarted).Milliseconds()
+	if outcome == "" {
+		outcome = "fallback"
+		if len(verified) > 0 {
+			if calculated, handled := h.compareLodging(ctx, traceID, request.Question, verified); handled {
+				fallback = calculated
+				outcome = "fallback_policy_comparison"
+			} else {
+				fallback = h.extractiveAnswer(request.Question, verified, fallbackWarning)
+				if fallback.Status != "ok" {
+					outcome += "_insufficient"
+				}
 			}
+		} else if len(hits) > 0 {
+			fallback = answer{Answer: abstainUnverified, Status: "unverified", Citations: []citation{}}
+			outcome = "fallback_unverified"
+		} else {
+			fallback = answer{Answer: abstainNoEvidence, Status: "insufficient_evidence", Citations: []citation{}}
+			outcome = "fallback_insufficient"
 		}
-	} else if len(hits) > 0 {
-		fallback = answer{Answer: abstainUnverified, Status: "unverified", Citations: []citation{}}
-		outcome = "fallback_unverified"
-	} else {
-		fallback = answer{Answer: abstainNoEvidence, Status: "insufficient_evidence", Citations: []citation{}}
-		outcome = "fallback_insufficient"
 	}
-
 	fallback.TraceID = traceID
 	h.logAndRecordTrace(ctx, store.AgentTrace{
 		TraceID:          traceID,

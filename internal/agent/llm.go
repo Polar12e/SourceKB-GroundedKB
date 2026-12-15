@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -73,6 +75,8 @@ type llmAnswer struct {
 }
 
 type llmTrace struct {
+	modelUnavailable bool
+	evidence         []evidenceItem // request-local, never serialized or persisted
 	Outcome          string
 	Steps            int
 	Tools            []string
@@ -322,6 +326,11 @@ func truncateRunes(text string, limit int) string {
 }
 
 func (h *Handler) callChat(ctx context.Context, requestID string, body chatRequest) (chatResponse, error) {
+	// The agent uses one model gateway account. Do not keep sending every
+	// planning and generation request while that account is out of credit.
+	if time.Now().UnixMilli() < h.modelResumeAt.Load() {
+		return chatResponse{}, errors.New("model gateway 402: payment required (cooldown)")
+	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return chatResponse{}, err
@@ -337,6 +346,10 @@ func (h *Handler) callChat(ctx context.Context, requestID string, body chatReque
 		return chatResponse{}, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusPaymentRequired {
+		h.modelResumeAt.Store(time.Now().Add(time.Minute).UnixMilli())
+		return chatResponse{}, errors.New("model gateway 402: payment required")
+	}
 	if response.StatusCode != http.StatusOK {
 		rawBody, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return chatResponse{}, fmt.Errorf("model gateway %d: %s", response.StatusCode, strings.TrimSpace(string(rawBody)))
@@ -446,6 +459,13 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 		}
 		chat, err := h.callChat(ctx, requestID, req)
 		if err != nil {
+			trace.modelUnavailable = true
+			// No draft to validate on transport failure. Only verified retrieval
+			// and server-side tool evidence can support a deterministic answer.
+			trace.Tools = append([]string(nil), pool.toolsUsed...)
+			if ctx.Err() == nil {
+				trace.evidence = pool.items()
+			}
 			return answer{}, trace, err
 		}
 		trace.PromptTokens += chat.Usage.PromptTokens
@@ -522,8 +542,23 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 		return answer{}, trace, errors.New("model returned no known citations")
 	}
 
+	if parsed.Status == "ok" && (h.factMode == "shadow" || h.factMode == "enforce") {
+		trace.evidence = pool.items()
+	}
 	if missingRequestedSubjects(input.question, chosen) {
 		return answer{}, trace, errors.New("missing cited evidence for one or more requested subjects")
+	}
+	if parsed.Status == "ok" {
+		if checked, outcome := h.checkAnnualDraft(requestID, input, parsed.Answer, chosen); outcome != "" {
+			trace.Outcome = outcome
+			return checked, trace, nil
+		}
+	}
+	if parsed.Status == "ok" && (h.factMode == "shadow" || h.factMode == "enforce") && contradictoryEquation(parsed.Answer) {
+		slog.Info("fact equation", "trace_id", requestID, "mode", h.factMode, "decision", "contradiction")
+		if h.factMode == "enforce" {
+			return answer{}, trace, errors.New("answer contains inconsistent arithmetic")
+		}
 	}
 	resolvedCalcs := resolveGroundedCalculations(pool.calculations, chosen, pool.items())
 	toolNumbers := make([]float64, 0, len(resolvedCalcs))
