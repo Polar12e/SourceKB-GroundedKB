@@ -1,0 +1,48 @@
+services:
+  workbuddy:
+    image: python:3.14-slim
+    user: "${WB_UID:?}:${WB_GID:?}"
+    working_dir: /proxy
+    command: ["python", "-B", "wb_proxy.py", "--host", "0.0.0.0", "--port", "8788"]
+    environment:
+      API_KEY: ${WB_TEST_KEY:?}
+      HOME: /tmp
+    # Avoid logging the key printed at startup.
+    logging:
+      driver: none
+    ports:
+      - "127.0.0.1:8788:8788"
+    volumes:
+      - "${WB_DIR:?}:/proxy:ro"
+      - "${WB_DIR}/accounts:/proxy/accounts"
+      - "${WB_DIR}/usage:/proxy/usage"
+      - "${WB_DIR}/catalog:/proxy/catalog"
+    networks: [wb]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1',8788),2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  gateway:
+    environment:
+      HTTP_WRITE_TIMEOUT: "270"
+  agent:
+    environment:
+      LLM_ENABLED: "true"
+      LLM_TIMEOUT: "180"
+      HTTP_WRITE_TIMEOUT: "270"
+  model-gateway:
+    environment:
+      LLM_TIMEOUT: "180"
+      HTTP_WRITE_TIMEOUT: "270"
+      LLM_ENABLED: "true"
+      LLM_BASE_URL: http://workbuddy:8788/v1
+      LLM_MODEL: ${WB_MODEL:-deepseek-v4.1-flash}
+      LLM_API_KEY_ENV: DEEPSEEK_API_KEY
+      DEEPSEEK_API_KEY: ${WB_TEST_KEY:?}
+    networks: [default, wb]
+    depends_on:
+      workbuddy:
+        condition: service_healthy
+networks:
+  wb: {}

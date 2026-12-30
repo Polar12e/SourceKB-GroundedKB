@@ -4,6 +4,8 @@ GroundedKB 是可自部署的企业文档知识库，首批场景是财报披露
 
 Go 负责 API、异步入库和 Agent 编排，Python 负责解析与检索，在线数据存储在 PostgreSQL。知识库管理与入库流程的设计参考见 [架构文档](docs/architecture.md#知识库产品边界)。
 
+财报查询与跨期计算可选用[事实执行层与本地实测](docs/fact-execution.md)，通过只读索引和原文复核执行模型提交的受限计划。
+
 年报数值核验可用 `make demo-fact` 离线演示。参见[事实执行轻量版设计与演示](docs/fact-lite.md)。
 
 ## 快速开始

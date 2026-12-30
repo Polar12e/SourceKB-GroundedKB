@@ -204,7 +204,7 @@ class ModelUnavailable(RuntimeError):
     """A degraded response must not be published as a live model benchmark."""
 
 
-def _call_ask(ask_url: str, case: dict, timeout: float = 30.0) -> tuple[dict, float, str]:
+def _call_ask(ask_url: str, case: dict, timeout: float = 90.0) -> tuple[dict, float, str]:
     body = {"question": case["question"], "top_k": 4}
     if case.get("filters"):
         body["filters"] = case["filters"]
@@ -312,6 +312,7 @@ def _evaluate_cases(
         results = []
         for i in range(0, len(cases), workers):
             results.extend(executor.map(evaluate, cases[i:i + workers]))
+            print(f"Evaluated {len(results)}/{len(cases)}", file=sys.stderr, flush=True)
         return results
 
 

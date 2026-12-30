@@ -23,3 +23,10 @@ func TestNew(t *testing.T) {
 		t.Fatalf("WriteTimeout must cover LLM calls: %v", srv.WriteTimeout)
 	}
 }
+
+func TestConfiguredWriteTimeout(t *testing.T) {
+	t.Setenv("HTTP_WRITE_TIMEOUT", "270")
+	if got := New(":8080", nil).WriteTimeout; got != 270*time.Second {
+		t.Fatalf("WriteTimeout = %v, want 270s", got)
+	}
+}

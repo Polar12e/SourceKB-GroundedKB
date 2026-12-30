@@ -1,0 +1,11 @@
+services:
+  agent:
+    environment:
+      FACT_INDEX_FILE: /facts/index.json
+    volumes:
+      - type: bind
+        source: ../data/private/facts/index.json
+        target: /facts/index.json
+        read_only: true
+        bind:
+          create_host_path: false

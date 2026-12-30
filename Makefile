@@ -23,13 +23,14 @@ export PIP_CACHE_DIR
 
 SERVICES := gateway ingest agent model-gateway
 
-.PHONY: replay-finance outage-finance eval-finance demo-fact help env fmt tidy vet test check build clean run-gateway run-ingest run-agent run-model-gateway run-local test-system test-ingest \
+.PHONY: fact-index replay-finance outage-finance eval-finance demo-fact help env fmt tidy vet test check build clean run-gateway run-ingest run-agent run-model-gateway run-local test-system test-ingest \
 	py-install py-test contracts test-all check-all compose-config py-run-retrieval eval eval-ab eval-crossdoc eval-ask eval-ask-v2 ci
 
 help:
 	@echo "GroundedKB development commands"
 	@echo "  Go:"
 	@echo "    make demo-fact  simulate a wrong ratio, a rejected draft and a model outage"
+	@echo "    make fact-index  compile financial disclosures into a private snapshot"
 	@echo "    make replay-finance SNAPSHOT=...  replay a finance snapshot against local retrieval"
 	@echo "    make outage-finance  compare off/enforce with a simulated model outage"
 	@echo "    make eval-finance  run 100 questions on a live stack (may incur model charges)"
@@ -150,6 +151,7 @@ py-run-retrieval:
 compose-config:
 	docker compose -f deploy/compose.yaml config --quiet
 	docker compose -f deploy/compose.yaml -f deploy/compose.semantic.yaml config --quiet
+	docker compose -f deploy/compose.yaml -f deploy/compose.semantic.yaml -f deploy/compose.facts.yaml config --quiet
 	@echo "compose config OK"
 
 test-all: test py-test contracts
@@ -188,3 +190,6 @@ eval-finance:
 		--cases eval/datasets/finance_crossdoc_v1.json --corpus data/private/corpus/pages.jsonl \
 		--manifest data/manifests/documents.json --out "$(FINANCE_RUN)/live.md" --json-out "$(FINANCE_RUN)/live.json"
 	$(PYTHON) -m eval.compare_answers "$(FINANCE_RUN)/live.json" --out "$(FINANCE_RUN)/comparison.md"
+
+fact-index:
+	$(PYTHON) -m scripts.build_financial_facts

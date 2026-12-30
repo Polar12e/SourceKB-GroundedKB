@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"grounded-kb.local/internal/platform/config"
 	"grounded-kb.local/internal/platform/kbscope"
 	"grounded-kb.local/internal/store"
 )
@@ -94,6 +95,7 @@ type TraceRecorder interface {
 // Handler answers /ask by coordinating retrieval, optional multi-step LLM
 // tool calls, and citation/evidence verification with deterministic fallback.
 type Handler struct {
+	index         *factIndex
 	modelResumeAt atomic.Int64 // Unix milliseconds, shared by planning and generation
 	factMode      string
 	retrievalURL  string
@@ -203,7 +205,7 @@ func NewHandlerWithOptions(retrievalURL, modelGatewayURL string, enabled bool, m
 				return http.ErrUseLastResponse
 			},
 		},
-		modelClient: &http.Client{Timeout: 60 * time.Second},
+		modelClient: &http.Client{Timeout: time.Duration(config.EnvPositiveInt("LLM_TIMEOUT", 60)) * time.Second},
 	}, nil
 }
 
@@ -426,8 +428,16 @@ func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.
 		return
 	}
 
+	var facts factRequest
+	if hasCatalog {
+		facts = h.matchFacts(request.Question, request.Filters, catalog)
+	}
+	var options string
+	if h.factMode == "enforce" {
+		options = facts.prompt()
+	}
 	planStarted := time.Now()
-	plan, planUsage, planErr := h.planIntake(ctx, traceID, request.Question, request.Filters, catalog, hasCatalog)
+	plan, planUsage, planErr := h.planIntake(ctx, traceID, request.Question, request.Filters, catalog, hasCatalog, options)
 	llmMS := time.Since(planStarted).Milliseconds()
 	if planErr != nil {
 		slog.Warn("intake planning skipped", "reason", planErr, "trace_id", traceID)
@@ -440,6 +450,20 @@ func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.
 		)
 	}
 
+	factStart := time.Now()
+	if out, outcome := h.executeFacts(ctx, traceID, facts, plan.Execution); outcome != "" {
+		w.Header().Set("X-Model-Status", "available")
+		w.Header().Set("X-Fact-Operation", facts.op)
+		h.logAndRecordTrace(ctx, store.AgentTrace{
+			TraceID: traceID, Question: request.Question, Outcome: outcome, Status: out.Status,
+			Steps: 1, Tools: []string{"fact_" + facts.op, "read_page"}, PromptTokens: planUsage.PromptTokens,
+			CompletionTokens: planUsage.CompletionTokens, RetrievalMS: retrievalMS + time.Since(factStart).Milliseconds(),
+			LLMMS: llmMS, TotalMS: time.Since(started).Milliseconds(), CitationsCount: len(out.Citations),
+		})
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	retrievalMS += time.Since(factStart).Milliseconds()
 	searchStarted := time.Now()
 	hits, verified, effectiveFilters, searchStatus, err := h.executeIntakeRetrieval(
 		ctx, traceID, request.Question, request.Filters, topK, catalog, hasCatalog, plan,

@@ -127,3 +127,29 @@ curl -X POST http://127.0.0.1:8081/reload
 - `gateway` 通过 `INGEST_URL` / `AGENT_URL` / `RETRIEVAL_URL` 转发请求，并统一透传 `X-Request-ID`；
 - 未设置 `DATABASE_URL` 时，`retrieval` 仍沿用 `RETRIEVAL_CORPUS` / `RETRIEVAL_MANIFEST` 离线模式，所有离线单测与评测脚本不依赖 Postgres；
 - `.env` 中的真密钥不随容器默认开启，`LLM_ENABLED` 在 Compose 中默认保持 `false`。
+
+## 使用 WorkBuddy Flash 评测财报知识库
+
+在已有的语义检索栈上运行。需要根目录的 `.env`、本地财报语料和 `data/private/facts/index.json`。
+`WB_DIR` 指向已登录的转接器目录，默认使用 `~/下载/workbuddy2api-hub-v2.1.2/wb-proxy`。
+转接器会把问题和检索到的相关片段发给上游模型。仅使用允许发送的语料。
+
+```bash
+docker compose --env-file .env -f deploy/compose.yaml build gateway agent model-gateway
+./scripts/test_workbuddy.sh
+./scripts/workbuddy_stack.sh up
+make eval-finance FINANCE_WORKERS=2
+```
+
+测试脚本首次生成 `~/.config/grounded-kb/wb-test.env`，并验证 JSON 输出。
+切换脚本加载 `compose.semantic.yaml`、`compose.facts.yaml`、`compose.workbuddy.yaml`。
+项目入口仍为 `http://127.0.0.1:8080/ask`，模型网关通过 Docker 内网访问
+`http://workbuddy:8788/v1`。默认使用 `deepseek-v4.1-flash`。
+评测客户端每题等待 90 秒，Agent 与模型网关每次模型调用等待 180 秒，
+问答链路的 HTTP 写超时为 270 秒。一次问答可能组合多次模型调用。
+
+```bash
+# 恢复原语义检索栈和 .env 中的模型，再按需停止转接容器
+./scripts/workbuddy_stack.sh restore
+./scripts/test_workbuddy.sh stop
+```

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"grounded-kb.local/internal/platform/config"
 )
 
 // New returns a server with conservative timeouts suitable for API services.
@@ -17,7 +19,7 @@ func New(addr string, handler http.Handler) *http.Server {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      90 * time.Second,
+		WriteTimeout:      time.Duration(config.EnvPositiveInt("HTTP_WRITE_TIMEOUT", 90)) * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 }

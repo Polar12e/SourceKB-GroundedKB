@@ -38,6 +38,13 @@ func main() {
 		slog.Error("invalid agent configuration", "error", err)
 		os.Exit(1)
 	}
+	if path := os.Getenv("FACT_INDEX_FILE"); path != "" {
+		if err := handler.LoadFactIndex(path); err != nil {
+			slog.Error("cannot load fact index", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("financial fact index loaded")
+	}
 	if publicBase := strings.TrimSpace(os.Getenv("PUBLIC_BASE_URL")); publicBase != "" {
 		handler.WithPublicBaseURL(publicBase)
 	}
