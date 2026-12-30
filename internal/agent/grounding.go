@@ -13,11 +13,11 @@ var (
 	unitPattern      = regexp.MustCompile(`(亿美元|億美元|百[万萬]美元|[万萬]美元|千美元|美元|[亿億]港元|百[万萬]港元|[万萬]港元|港元|[亿億]元|百[万萬]元|[万萬]元|千元|元)`)
 	bareUnitPattern  = regexp.MustCompile(`(亿美元|億美元|百[万萬]美元|[万萬]美元|千美元|美元|[亿億]港元|百[万萬]港元|[万萬]港元|港元|[亿億]元|百[万萬]元|[万萬]元|千元|元|百[万萬]|[万萬])`)
 	countUnitPattern = regexp.MustCompile(`^(千片|[万萬]片|片|[千万萬]人|人|[千万萬][辆輛]|[辆輛]|[千万萬]台|台)`)
-	yearPattern     = regexp.MustCompile(`(?:19|20)[0-9]{2}\s*(?:年|旧版|新版|版|现行)`)
-	columnYear      = regexp.MustCompile(`^((?:19|20)[0-9]{2})\s*年(?:度)?$`)
-	tableCell       = regexp.MustCompile(`^-?[0-9][0-9,]*(?:\.[0-9]+)?$`)
-	tableNote       = regexp.MustCompile(`^(?:附注\s*)?[一二三四五六七八九十]+[、.][0-9]+$`)
-	issuerPattern   = regexp.MustCompile(`^[\p{Han}A-Za-z·]{1,24}?(?:股份有限公司|有限责任公司|有限公司|公司|集团|銀行|银行)`)
+	yearPattern      = regexp.MustCompile(`(?:19|20)[0-9]{2}\s*(?:年|旧版|新版|版|现行)`)
+	columnYear       = regexp.MustCompile(`^((?:19|20)[0-9]{2})\s*年(?:度)?$`)
+	tableCell        = regexp.MustCompile(`^-?[0-9][0-9,]*(?:\.[0-9]+)?$`)
+	tableNote        = regexp.MustCompile(`^(?:附注\s*)?[一二三四五六七八九十]+[、.][0-9]+$`)
+	issuerPattern    = regexp.MustCompile(`^[\p{Han}A-Za-z·]{1,24}?(?:股份有限公司|有限责任公司|有限公司|公司|集团|銀行|银行)`)
 
 	traditionalReplacer = strings.NewReplacer(
 		"發", "发", "開", "开", "業", "业", "務", "务", "網", "网", "聯", "联", "聨", "联",
@@ -217,7 +217,7 @@ func financialQuestion(question string) (financialIntent, bool) {
 	if len(years) == 0 {
 		return intent, false
 	}
-	for _, skip := range []string{"为什么", "为何", "分别", "占比", "比例", "比重", "毛利率", "净利率", "资产负债率", "研发", "多出", "高出", "差额"} {
+	for _, skip := range []string{"为什么", "为何", "原因", "分别", "占比", "比例", "比重", "毛利率", "净利率", "资产负债率", "研发", "多出", "高出", "差额"} {
 		if strings.Contains(question, skip) {
 			return intent, false
 		}
@@ -818,6 +818,48 @@ func missingRequestedSubjects(question string, items []evidenceItem) bool {
 		}
 		subject := string(runes[max(0, len(runes)-6):])
 		if !subjectSupported(subject, normItems) {
+			return true
+		}
+	}
+	return false
+}
+
+// A later board approval or payment date is not the dividend's fiscal year.
+// Only reject explicit period mismatches. Unstructured tables still go
+// through the usual numeric grounding checks.
+var (
+	finalDividendPeriod = regexp.MustCompile(`((?:19|20)[0-9]{2})年(?:[0-9]{1,2}月[0-9]{1,2}日止)?(?:度|财政年度)?(?:的|派发|的拟派)?末期股息`)
+	finalDividendFiscal = regexp.MustCompile(`截至\s*((?:19|20)[0-9]{2})年[^。；;，,]{0,80}?末期股息`)
+)
+
+func dividendFiscalYears(text string) []string {
+	text = strings.Join(strings.Fields(foldChineseDates(foldTraditional(text))), "")
+	seen := map[string]bool{}
+	var years []string
+	for _, pattern := range []*regexp.Regexp{finalDividendFiscal, finalDividendPeriod} {
+		for _, match := range pattern.FindAllStringSubmatch(text, -1) {
+			if len(match) > 1 && !seen[match[1]] {
+				seen[match[1]] = true
+				years = append(years, match[1])
+			}
+		}
+	}
+	return years
+}
+
+func mismatchedDividendPeriod(question string, items []evidenceItem) bool {
+	q := strings.Join(strings.Fields(foldChineseDates(foldTraditional(question))), "")
+	askedYears := mentionedYears(q)
+	if len(askedYears) != 1 || !strings.Contains(q, "末期股息") || !strings.Contains(q, "每股") {
+		return false
+	}
+	for _, item := range items {
+		if fiscalYears := dividendFiscalYears(item.Text); len(fiscalYears) > 0 {
+			for _, year := range fiscalYears {
+				if year == askedYears[0] {
+					return false
+				}
+			}
 			return true
 		}
 	}

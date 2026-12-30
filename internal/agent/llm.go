@@ -18,7 +18,7 @@ import (
 
 const (
 	extractiveWarning = "【当前为抽取式基线，尚未接入 LLM 生成】\n\n"
-	fallbackWarning   = "【LLM 调用未通过校验，以下为抽取式回答】\n\n"
+	fallbackWarning   = "回答未通过校验。以下引用仅供查阅，请核对原文。"
 
 	// Abstention copy. These paths never reach the model, so they must not
 	// borrow the "LLM not wired" banner: the refusal is a decision, not a gap.
@@ -45,13 +45,20 @@ type chatMessage struct {
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 }
 
+type responseFormat struct {
+	Type string `json:"type"`
+}
+
+var jsonObjectFormat = &responseFormat{Type: "json_object"}
+
 type chatRequest struct {
-	Model       string           `json:"model"`
-	Messages    []chatMessage    `json:"messages"`
-	Tools       []toolDefinition `json:"tools,omitempty"`
-	ToolChoice  string           `json:"tool_choice,omitempty"`
-	Temperature float64          `json:"temperature"`
-	MaxTokens   int              `json:"max_tokens"`
+	ResponseFormat *responseFormat  `json:"response_format,omitempty"`
+	Model          string           `json:"model"`
+	Messages       []chatMessage    `json:"messages"`
+	Tools          []toolDefinition `json:"tools,omitempty"`
+	ToolChoice     string           `json:"tool_choice,omitempty"`
+	Temperature    float64          `json:"temperature"`
+	MaxTokens      int              `json:"max_tokens"`
 }
 
 type chatUsage struct {
@@ -76,6 +83,7 @@ type llmAnswer struct {
 
 type llmTrace struct {
 	modelUnavailable bool
+	initialCount     int
 	evidence         []evidenceItem // request-local, never serialized or persisted
 	Outcome          string
 	Steps            int
@@ -85,6 +93,28 @@ type llmTrace struct {
 }
 
 var numberPattern = regexp.MustCompile(`\d[\d,]*(?:\.\d+)?`)
+
+var readCiteMissingLRe = regexp.MustCompile(`^(?:read:)?([^:]+:p\d+:)(\d+-\d+)$`)
+
+// lookupEvidenceID resolves exact chunk/read IDs, missing "read:" prefixes,
+// and missing "l" line-range markers (e.g. read:doc:p9:1-62 -> read:doc:p9:l1-62)
+// strictly against items already present in the request's authorized pool.
+func lookupEvidenceID(byID map[string]evidenceItem, id string) (evidenceItem, bool) {
+	if item, ok := byID[id]; ok {
+		return item, true
+	}
+	if !strings.HasPrefix(id, "read:") {
+		if item, ok := byID["read:"+id]; ok {
+			return item, true
+		}
+	}
+	if m := readCiteMissingLRe.FindStringSubmatch(id); m != nil {
+		if item, ok := byID["read:"+m[1]+"l"+m[2]]; ok {
+			return item, true
+		}
+	}
+	return evidenceItem{}, false
+}
 
 // Chinese-numeral years appear verbatim in the PDF tables (二零二六年), while
 // models naturally answer "2026年". Folding only four-character digit runs keeps
@@ -364,6 +394,28 @@ func (h *Handler) callChat(ctx context.Context, requestID string, body chatReque
 	return chat, nil
 }
 
+// Some compatible gateways omit finish_reason. An explicit reason must match the turn.
+func (chat chatResponse) message(allowTools bool) (chatMessage, error) {
+	choice := chat.Choices[0] // callChat checks that a choice exists.
+	expected := "stop"
+	if len(choice.Message.ToolCalls) != 0 {
+		if !allowTools {
+			return chatMessage{}, errors.New("unexpected tool calls on a JSON-only turn")
+		}
+		expected = "tool_calls"
+	}
+	if choice.FinishReason != "" && choice.FinishReason != expected {
+		return chatMessage{}, fmt.Errorf("unexpected model finish reason: %q", choice.FinishReason)
+	}
+	return choice.Message, nil
+}
+
+func parseAnswer(raw string) (llmAnswer, error) {
+	var parsed llmAnswer
+	err := json.Unmarshal([]byte(stripJSONFences(raw)), &parsed)
+	return parsed, err
+}
+
 func formatInitialEvidence(pool *evidencePool) string {
 	if len(pool.order) == 0 {
 		return "(No verified chunks retrieved during initial search. Use list_documents, search_knowledge_base, or read_page to explore accessible documents before answering or declaring insufficient_evidence.)\n"
@@ -409,6 +461,9 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 	var userBuilder strings.Builder
 	userBuilder.WriteString("Question:\n")
 	userBuilder.WriteString(input.question)
+	if strings.Contains(input.question, "股息") {
+		userBuilder.WriteString("\nUse the dividend fiscal period, not the approval or payment date. If that period is missing, return insufficient_evidence.")
+	}
 	if planSummary := formatIntakePlan(input.plan, input.effectiveFilter); planSummary != "" {
 		userBuilder.WriteString("\n\nIntake Plan:\n")
 		userBuilder.WriteString(planSummary)
@@ -431,7 +486,20 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 		maxSteps = defaultMaxAgentSteps
 	}
 
-	var trace llmTrace
+	trace := llmTrace{initialCount: len(pool.order)}
+	// Keep verified evidence on every exit, including truncated turns and invalid citations.
+	call := func(req chatRequest) (chatMessage, error) {
+		chat, err := h.callChat(ctx, requestID, req)
+		trace.Tools = append([]string(nil), pool.toolsUsed...)
+		trace.evidence = pool.items()
+		if err != nil {
+			trace.modelUnavailable = true
+			return chatMessage{}, err
+		}
+		trace.PromptTokens += chat.Usage.PromptTokens
+		trace.CompletionTokens += chat.Usage.CompletionTokens
+		return chat.message(len(req.Tools) > 0)
+	}
 	var rawContent string
 	for step := 1; step <= maxSteps; step++ {
 		trace.Steps = step
@@ -457,25 +525,11 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 			Temperature: 0,
 			MaxTokens:   h.answerMaxTokens(),
 		}
-		chat, err := h.callChat(ctx, requestID, req)
+		msg, err := call(req)
 		if err != nil {
-			trace.modelUnavailable = true
-			// No draft to validate on transport failure. Only verified retrieval
-			// and server-side tool evidence can support a deterministic answer.
-			trace.Tools = append([]string(nil), pool.toolsUsed...)
-			if ctx.Err() == nil {
-				trace.evidence = pool.items()
-			}
 			return answer{}, trace, err
 		}
-		trace.PromptTokens += chat.Usage.PromptTokens
-		trace.CompletionTokens += chat.Usage.CompletionTokens
-
-		msg := chat.Choices[0].Message
 		if len(msg.ToolCalls) > 0 {
-			if isFinalStep {
-				return answer{}, trace, errors.New("agent exceeded max tool steps")
-			}
 			messages = append(messages, chatMessage{
 				Role:      "assistant",
 				Content:   msg.Content,
@@ -494,12 +548,22 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 		rawContent = msg.Content
 		break
 	}
-	trace.Tools = append([]string(nil), pool.toolsUsed...)
-
-	raw := stripJSONFences(rawContent)
-	var parsed llmAnswer
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return answer{}, trace, err
+	parsed, err := parseAnswer(rawContent)
+	if err != nil {
+		// One lightweight JSON-mode repair when the model responded with prose instead of JSON.
+		repairMessages := append(append([]chatMessage(nil), messages...),
+			chatMessage{Role: "assistant", Content: rawContent},
+			chatMessage{Role: "user", Content: "Your previous reply was not valid JSON. Return ONLY a JSON object with keys: answer (string), citations (array of exact chunk_id or read:... IDs), status (\"ok\", \"insufficient_evidence\", or \"conflicting_evidence\")."},
+		)
+		trace.Steps++
+		msg, err := call(chatRequest{Model: h.modelName(), MaxTokens: h.answerMaxTokens(), Messages: repairMessages, ResponseFormat: jsonObjectFormat})
+		if err != nil {
+			return answer{}, trace, err
+		}
+		parsed, err = parseAnswer(msg.Content)
+		if err != nil {
+			return answer{}, trace, err
+		}
 	}
 	if parsed.Status == "insufficient_evidence" {
 		trace.Outcome = "llm_insufficient"
@@ -515,35 +579,24 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 	if strings.TrimSpace(parsed.Answer) == "" {
 		return answer{}, trace, errors.New("model output answer is empty")
 	}
-	if parsed.Status == "ok" && len(parsed.Citations) == 0 {
-		return answer{}, trace, errors.New("model output is not a supported grounded answer")
-	}
-
 	chosen := make([]evidenceItem, 0, len(parsed.Citations))
-	seen := map[string]bool{}
 	for _, id := range parsed.Citations {
-		if seen[id] {
-			continue
-		}
-		item, ok := pool.byID[id]
-		if !ok && !strings.HasPrefix(id, "read:") {
-			if candidate, found := pool.byID["read:"+id]; found {
-				item, ok = candidate, true
-			}
-		}
+		item, ok := lookupEvidenceID(pool.byID, id)
 		if !ok {
 			return answer{}, trace, fmt.Errorf("model cited unknown chunk: %s", id)
 		}
-		seen[id] = true
-		seen[item.ID] = true
 		chosen = append(chosen, item)
 	}
-	if parsed.Status == "ok" && len(chosen) == 0 {
+	chosen = uniqueSources(chosen)
+	if len(chosen) == 0 {
 		return answer{}, trace, errors.New("model returned no known citations")
 	}
-
-	if parsed.Status == "ok" && (h.factMode == "shadow" || h.factMode == "enforce") {
-		trace.evidence = pool.items()
+	if parsed.Status == "conflicting_evidence" && len(chosen) < 2 {
+		return answer{}, trace, errors.New("conflict requires two distinct sources")
+	}
+	if parsed.Status == "ok" && mismatchedDividendPeriod(input.question, chosen) {
+		trace.Outcome = "period_mismatch"
+		return insufficientAnswer(), trace, nil
 	}
 	if missingRequestedSubjects(input.question, chosen) {
 		return answer{}, trace, errors.New("missing cited evidence for one or more requested subjects")
@@ -593,14 +646,10 @@ func (h *Handler) answerWithLLM(ctx context.Context, requestID string, input age
 				continue
 			}
 			toolNumbers = append(toolNumbers, rc.value)
-			for _, extra := range rc.extra {
-				if !seen[extra.ID] {
-					seen[extra.ID] = true
-					chosen = append(chosen, extra)
-				}
-			}
+			chosen = append(chosen, rc.extra...)
 		}
 
+		chosen = uniqueSources(chosen)
 		var citedBuilder strings.Builder
 		for _, item := range chosen {
 			citedBuilder.WriteByte('\n')

@@ -349,7 +349,11 @@ For indexed facts, include an "execution" object BEFORE queries when the listed 
 	if err != nil {
 		return intakePlan{Queries: []string{question}}, chatUsage{}, err
 	}
-	raw := stripJSONFences(chat.Choices[0].Message.Content)
+	msg, err := chat.message(false)
+	if err != nil {
+		return intakePlan{Queries: []string{question}}, chat.Usage, err
+	}
+	raw := stripJSONFences(msg.Content)
 	if raw == "" {
 		return intakePlan{Queries: []string{question}}, chat.Usage, errors.New("empty intake plan")
 	}
@@ -361,6 +365,10 @@ For indexed facts, include an "execution" object BEFORE queries when the listed 
 		return intakePlan{Queries: []string{question}}, chat.Usage, errors.New("unrecognized intake plan payload")
 	}
 	parsed.Queries = normalizePlannedQueries(parsed.Queries, question)
+	// A single amount cannot answer a comparison or an explanation.
+	if parsed.Execution != nil && parsed.Execution.Op == "lookup" && (parsed.Intent != "lookup" || len(parsed.Queries) > 1) {
+		parsed.Execution = nil
+	}
 	return parsed, chat.Usage, nil
 }
 

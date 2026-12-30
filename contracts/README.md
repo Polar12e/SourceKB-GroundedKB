@@ -30,6 +30,8 @@ contracts/
 - `additionalProperties: false`：v0 先严格，新增字段需要评审。
 - `locator` 的 `page` 从 1 开始；`line_end >= line_start` 由实现/测试保证（JSON Schema 不做跨字段比较）。
 - `Answer.status = insufficient_evidence` 时，`citations` 可以为空；无证据不得硬答。
+- `Answer.status = error` 表示已找到原文，但生成或校验失败。此时 `citations` 仅供查阅，客户端不得将引用片段当作成功答案。
+- `Answer.status = conflicting_evidence` 至少需要两个不同的原文位置。检索和读页返回的同一文档、页码、行范围只计一次。
 - `SearchHit` 必须带 `chunk_id` 和 `locator`，保证页面/行号可回链。
 - `EvalCase.gold_evidence` 至少一条；`EvalResult.metrics` 的取值范围为 0–1。
 

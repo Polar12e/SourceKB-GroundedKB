@@ -67,7 +67,7 @@ func TestReplayDisclosure(t *testing.T) {
 			continue
 		}
 		row.Status = "" // do not carry stale scores into the derived snapshot
-		if !strings.HasPrefix(row.Answer.Answer, fallbackWarning) {
+		if !strings.HasPrefix(row.Answer.Answer, fallbackWarning) && !strings.HasPrefix(row.Answer.Answer, "【LLM 调用未通过校验，以下为抽取式回答】") {
 			continue
 		}
 		var trace llmTrace

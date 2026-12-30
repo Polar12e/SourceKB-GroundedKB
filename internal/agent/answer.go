@@ -399,7 +399,11 @@ func (h *Handler) serveExtractive(w http.ResponseWriter, r *http.Request, starte
 		return
 	}
 
-	out := h.extractiveAnswer(request.Question, verified, extractiveWarning)
+	items := make([]evidenceItem, 0, len(verified))
+	for _, hit := range verified {
+		items = append(items, evidenceFromHit(hit))
+	}
+	out := h.answerFromEvidence(request.Question, items, true)
 	out.TraceID = traceID
 	outcome := "extractive"
 	if out.Status != "ok" {
@@ -524,16 +528,18 @@ func (h *Handler) serveLLM(w http.ResponseWriter, r *http.Request, started time.
 	fallback, outcome := h.recoverDisclosure(ctx, traceID, input, &trace)
 	retrievalMS += time.Since(recoveryStarted).Milliseconds()
 	if outcome == "" {
-		outcome = "fallback"
-		if len(verified) > 0 {
-			if calculated, handled := h.compareLodging(ctx, traceID, request.Question, verified); handled {
-				fallback = calculated
-				outcome = "fallback_policy_comparison"
-			} else {
-				fallback = h.extractiveAnswer(request.Question, verified, fallbackWarning)
-				if fallback.Status != "ok" {
-					outcome += "_insufficient"
-				}
+		if calculated, handled := h.compareLodging(ctx, traceID, request.Question, verified); handled {
+			fallback = calculated
+			outcome = "fallback_policy_comparison"
+		} else if len(trace.evidence) > 0 {
+			fallback = h.rejectedDraftAnswer(request.Question, trace)
+			switch fallback.Status {
+			case "ok":
+				outcome = "fallback_financial"
+			case "insufficient_evidence":
+				outcome = "fallback_insufficient"
+			default:
+				outcome = "fallback_error"
 			}
 		} else if len(hits) > 0 {
 			fallback = answer{Answer: abstainUnverified, Status: "unverified", Citations: []citation{}}
@@ -578,13 +584,28 @@ func (h *Handler) citationsFor(items []evidenceItem) []citation {
 	return citations
 }
 
-func (h *Handler) extractiveAnswer(question string, hits []searchHit, warning string) answer {
-	if len(hits) == 0 {
+// Give verified tool reads priority over the initial hits. A rejected
+// draft must never turn a raw passage into a successful answer.
+func (h *Handler) rejectedDraftAnswer(question string, trace llmTrace) answer {
+	items := trace.evidence
+	if trace.initialCount == len(items) {
+		return h.answerFromEvidence(question, uniqueSources(items), false)
+	}
+	items = uniqueSources(append(items[trace.initialCount:], items[:trace.initialCount]...))
+	return h.referenceOnly(items)
+}
+
+func (h *Handler) referenceOnly(items []evidenceItem) answer {
+	return answer{Answer: fallbackWarning, Status: "error", Citations: h.citationsFor(items[:min(3, len(items))])}
+}
+
+func (h *Handler) answerFromEvidence(question string, items []evidenceItem, allowExcerpt bool) answer {
+	if len(items) == 0 || mismatchedDividendPeriod(question, items) {
 		return insufficientAnswer()
 	}
-	items := make([]evidenceItem, 0, len(hits))
-	for _, hit := range hits {
-		items = append(items, evidenceFromHit(hit))
+	var warning string
+	if allowExcerpt {
+		warning = extractiveWarning
 	}
 	if intent, typed := financialQuestion(question); typed {
 		fact, ok := uniqueFinancialFact(financialFacts(items, intent, intent.year))
@@ -639,6 +660,9 @@ func (h *Handler) extractiveAnswer(question string, hits []searchHit, warning st
 		if !hasRatio {
 			return insufficientAnswer()
 		}
+	}
+	if !allowExcerpt {
+		return h.referenceOnly(items)
 	}
 	return answer{Answer: warning + truncateRunes(items[0].Text, 2000), Status: "ok", Citations: h.citationsFor(items)}
 }

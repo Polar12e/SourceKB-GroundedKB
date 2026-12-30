@@ -624,3 +624,20 @@ func (p *exprParser) parseFactor(afterMulDiv bool) (float64, error) {
 	}
 	return val, nil
 }
+
+func uniqueSources(items []evidenceItem) []evidenceItem {
+	type sourceRange struct {
+		document         string
+		page, start, end int
+	}
+	seen := make(map[sourceRange]bool, len(items))
+	out := items[:0]
+	for _, item := range items {
+		key := sourceRange{item.DocumentID, item.Page, item.LineStart, item.LineEnd}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}

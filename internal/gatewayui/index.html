@@ -647,6 +647,8 @@
             return { label: "conflicting_evidence · 多口径冲突", cls: "badge-warn" };
           case "insufficient_evidence":
             return { label: "insufficient_evidence · 证据不足拒答", cls: "badge-neutral" };
+          case "error":
+            return { label: "error · 回答生成失败", cls: "badge-err" };
           case "unverified":
             return { label: "unverified · 定位未通过校验", cls: "badge-err" };
           default:

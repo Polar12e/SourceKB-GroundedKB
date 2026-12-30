@@ -181,7 +181,7 @@ func TestLLMFallsBackWhenCitationIsUnknown(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(body.Answer, "抽取式") || !strings.Contains(body.Answer, "营业收入 42") {
+	if body.Status != "error" || body.Answer != fallbackWarning || len(body.Citations) != 1 || !strings.Contains(body.Citations[0].Quote, "营业收入 42") {
 		t.Fatalf("fallback body = %+v", body)
 	}
 }
@@ -256,7 +256,7 @@ func TestLLMRejectsNumberAbsentFromCitedEvidence(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(body.Answer, "未通过校验") || !strings.Contains(body.Answer, "130,115") {
+	if body.Status != "error" || body.Answer != fallbackWarning || len(body.Citations) != 1 || !strings.Contains(body.Citations[0].Quote, "130,115") {
 		t.Fatalf("fallback body = %+v", body)
 	}
 }
@@ -718,8 +718,8 @@ func TestLLMFallsBackWhenMaxStepsExceeded(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Status != "ok" || !strings.Contains(body.Answer, "未通过校验") {
-		t.Fatalf("expected extractive fallback, got %+v", body)
+	if body.Status != "error" || body.Answer != fallbackWarning || len(body.Citations) != 1 || !strings.Contains(body.Citations[0].Quote, "营业收入 42") {
+		t.Fatalf("expected reference-only fallback, got %+v", body)
 	}
 }
 
